@@ -136,6 +136,29 @@ transport.has_value() ? RefPtr<Fetch::Engine::NetworkTransportHandle> { transpor
 
 这类 `?: 混类型` 报错大概率还会出现，套路一致：把三元两边统一成显式类型。
 
+## TLS 栈：Tongsuo 8.5.0（国密 + 后量子）
+
+TLS 已从 vcpkg 的 OpenSSL 3.6.5 整体切换为 **Tongsuo 8.5.0**（基于 OpenSSL
+3.5.4 的国密分支）：
+
+- **源码**：git 子模块 `Meta/CMake/vcpkg/Tongsuo`，钉在
+  https://github.com/Tongsuo-Project/Tongsuo 的 `8.5.0` tag。克隆本仓库后用
+  `git submodule update --init` 拉取。
+- **构建**：`Meta/CMake/vcpkg/overlay-ports/openssl/` overlay port 用
+  `enable-ntls` 配置 Tongsuo，替换 vcpkg 的 openssl；curl、QtNetwork、
+  LibCrypto、RequestServer 全部链接同一份 Tongsuo。
+- **HTTP/3**：`Meta/CMake/vcpkg/overlay-ports/ngtcp2/` 打补丁禁用
+  quictls/LibreSSL 后端、启用 ngtcp2 原生 OpenSSL QUIC 后端
+  （Tongsuo 的 `SSL_set_quic_method` 是 OpenSSL 3.5 签名，quictls 风格编不过）。
+- **后量子**：Tongsuo 基于 OpenSSL 3.5.4，TLS 1.3 默认组含
+  X25519MLKEM768 等混合 PQC 密钥交换，与支持 PQC 的服务端自动协商；
+  LibCrypto/Rust 的 ML-KEM/ML-DSA EVP 调用直接落到 Tongsuo 实现。
+- **国密 TLCP**：libssl 已带 NTLS（`enable-ntls`，可导出
+  `SSL_CTX_enable_ntls`/`BABASSL_*_ntls` 符号），但 curl 不会主动开启
+  NTLS，需要给 curl overlay port 打补丁才能完成 TLCP 双证书握手 ——
+  这是下一阶段的工作；在此之前国密站点只能走标准 TLS 兜底路径。
+- 切换后全量重编过 vcpkg 依赖（curl/qtbase 重链），标准 TLS 回归通过。
+
 ## 构建结果（2026-12-27）
 
 ### 踩坑：`run` 后面直接跟网址会报错
