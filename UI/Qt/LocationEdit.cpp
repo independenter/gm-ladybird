@@ -1325,6 +1325,9 @@ static int leading_indicator_inset(QWidget const& field, QToolButton const& indi
 {
     if (indicator.property("notSecure").toBool())
         return (field.height() - indicator.height()) / 2;
+    // A labelled pill insets like the "Not secure" one, its icon staying at the leading icon's place.
+    if (!indicator.text().isEmpty())
+        return (field.height() - indicator.height()) / 2;
     return LOCATION_LEADING_ICON_X - ((indicator.width() - indicator.iconSize().width()) / 2);
 }
 
@@ -1466,6 +1469,14 @@ void LocationEdit::set_certificate_is_trusted(bool is_trusted)
     update_location_icon();
 }
 
+void LocationEdit::set_certificate_is_ntls(bool is_ntls)
+{
+    if (m_certificate_is_ntls.has_value() && *m_certificate_is_ntls == is_ntls)
+        return;
+    m_certificate_is_ntls = is_ntls;
+    update_location_icon();
+}
+
 void LocationEdit::update_location_icon()
 {
     if (!m_leading_icon_button)
@@ -1523,9 +1534,32 @@ void LocationEdit::update_location_icon()
             m_leading_icon_button->setIcon(create_chrome_icon(ChromeIcon::Lock, QColor { 0xd0, 0x30, 0x30 }));
         m_shows_certificate_button = true;
         m_leading_icon_button->setIconSize({ 16, 16 });
-        m_leading_icon_button->setFixedSize(LOCATION_SITE_SETTINGS_BUTTON_WIDTH, LOCATION_PILL_HEIGHT);
         m_leading_icon_button->setToolTip(m_certificate_is_trusted ? "View site certificate" : "The certificate of this site is not trusted");
-        show_indicator(LOCATION_TEXT_MARGIN_FOR_TEXT_X);
+
+        // A small label beside the lock says whether the site was reached over a national (TLCP/NTLS)
+        // connection or an international TLS one.
+        auto label_width = 0;
+        if (m_certificate_is_ntls.has_value()) {
+            auto label = *m_certificate_is_ntls ? QStringLiteral("国密") : QStringLiteral("国际");
+            m_leading_icon_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            m_leading_icon_button->setText(label);
+            auto font = m_leading_icon_button->font();
+            font.setPixelSize(12);
+            font.setWeight(QFont::Medium);
+            m_leading_icon_button->setFont(font);
+            label_width = QFontMetrics(font).horizontalAdvance(label) + 6;
+            m_leading_icon_button->setFixedSize(LOCATION_SITE_SETTINGS_BUTTON_WIDTH + label_width, LOCATION_PILL_HEIGHT);
+        } else {
+            m_leading_icon_button->setFixedSize(LOCATION_SITE_SETTINGS_BUTTON_WIDTH, LOCATION_PILL_HEIGHT);
+        }
+        // NB: The labelled pill is wider than the icon alone, so the text follows it, as for the
+        //     not-secure pill.
+        if (m_certificate_is_ntls.has_value()) {
+            auto width = LOCATION_SITE_SETTINGS_BUTTON_WIDTH + label_width;
+            show_indicator(leading_indicator_inset(*this, *m_leading_icon_button) + width + LOCATION_LEADING_ITEM_GAP - LOCATION_TEXT_PADDING);
+        } else {
+            show_indicator(LOCATION_TEXT_MARGIN_FOR_TEXT_X);
+        }
     };
 
     auto show_not_secure_indicator = [&] {

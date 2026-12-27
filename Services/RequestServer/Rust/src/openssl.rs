@@ -590,6 +590,16 @@ impl VerificationContext<'_> {
         unsafe { CertificateStack::from_ptr(X509_STORE_CTX_get0_untrusted(self.as_ptr())) }
     }
 
+    /// The SSL that this verification is running for, when OpenSSL's own handshake code called the
+    /// verification. Nothing for the detached re-verification that collects every failure.
+    pub fn ssl(&self) -> Option<*mut SSL> {
+        // SAFETY: The context is alive, and the index is the one OpenSSL defines for this lookup.
+        let index = unsafe { SSL_get_ex_data_X509_STORE_CTX_idx() };
+        // SAFETY: The context is alive, and keeps its SSL alive for the duration of the verification.
+        let ssl = unsafe { X509_STORE_CTX_get_ex_data(self.as_ptr(), index) }.cast::<SSL>();
+        NonNull::new(ssl).map(|ssl| ssl.as_ptr())
+    }
+
     /// Verifies the certificate. Returns what `X509_verify_cert()` does.
     pub fn verify(&mut self) -> c_int {
         // SAFETY: The context is alive.

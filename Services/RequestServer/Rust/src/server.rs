@@ -600,10 +600,11 @@ impl request_server_control::Handler for Rc<Server> {
         use crate::openssl::Certificate;
 
         let host = String::from_utf8_lossy(&message.host.0).into_owned();
-        let certificate = certificate_store::chain_for(&host, message.port).map(|(chain, errors)| Requests_CertificateInfo {
+        let certificate = certificate_store::chain_for(&host, message.port).map(|(chain, errors, is_ntls)| Requests_CertificateInfo {
             host: ByteString(host.into_bytes()),
             port: message.port,
             errors,
+            is_ntls,
             elements: chain
                 .iter()
                 .filter_map(|der| {

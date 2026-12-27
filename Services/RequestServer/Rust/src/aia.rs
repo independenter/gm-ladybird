@@ -8,7 +8,7 @@
 //! its certificates name in their Authority Information Access (AIA) extension, and applying the exceptions that the
 //! user granted.
 
-use core::ffi::{c_int, c_long, c_void};
+use core::ffi::{CStr, c_int, c_long, c_void};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -20,6 +20,7 @@ use crate::certificate_store;
 use crate::ipc_types::Requests_CertificateError;
 use crate::openssl::{self, Certificate, CertificateRef, VerificationContext};
 use crate::openssl_sys::*;
+use crate::openssl_sys::SSL;
 
 // A certificate rarely names more than a couple of caIssuers URLs. Any beyond this many are ignored.
 const MAX_CA_ISSUERS_URLS_PER_CERTIFICATE: usize = 5;
@@ -297,6 +298,18 @@ impl VerificationFailure {
     }
 }
 
+/// Whether the SSL that a verification is running for is a TLCP/NTLS connection.
+fn ssl_version_is_ntls(ssl: *mut SSL) -> bool {
+    // SAFETY: The SSL is alive during the verification callback, and a known version names a string that
+    //         lives forever.
+    let version = unsafe { SSL_get_version(ssl) };
+    if version.is_null() {
+        return false;
+    }
+    // SAFETY: The version ends with a NUL.
+    unsafe { CStr::from_ptr(version) }.to_bytes() == b"NTLSv1.1"
+}
+
 /// Remembers the chain that the site presented, whether it verified or not, for the certificate viewer of the UI
 /// process. Its leaf comes first.
 fn capture_presented_chain(context: &VerificationContext<'_>, collector: &AiaCollector) {
@@ -315,6 +328,11 @@ fn capture_presented_chain(context: &VerificationContext<'_>, collector: &AiaCol
     }
     chain.extend(chain_certificates.iter().filter_map(|certificate| certificate.to_der()));
 
+    // Whether this connection is a TLCP/NTLS one, so the viewer can label the site as national or international.
+    let is_ntls = context
+        .ssl()
+        .is_some_and(|ssl| ssl_version_is_ntls(ssl));
+
     // The reasons for which this certificate was refused, if it was, are shown with it.
     let errors = collector
         .rejected_certificate
@@ -322,7 +340,7 @@ fn capture_presented_chain(context: &VerificationContext<'_>, collector: &AiaCol
         .as_ref()
         .map(|rejection| rejection.errors)
         .unwrap_or_default();
-    certificate_store::store_chain(&collector.host, collector.port, chain, errors);
+    certificate_store::store_chain(&collector.host, collector.port, chain, errors, is_ntls);
 }
 
 /// Verifies past OpenSSL's first error so that the user can review all failures, including checks that an untrusted

@@ -57,6 +57,7 @@ ErrorOr<void> encode(Encoder& encoder, Requests::CertificateInfo const& certific
     TRY(encoder.encode(certificate.host));
     TRY(encoder.encode(certificate.port));
     TRY(encoder.encode(certificate.errors));
+    TRY(encoder.encode(certificate.is_ntls));
     TRY(encoder.encode(certificate.elements));
     return {};
 }
@@ -67,12 +68,14 @@ ErrorOr<Requests::CertificateInfo> decode(Decoder& decoder)
     auto host = TRY(decoder.decode<ByteString>());
     auto port = TRY(decoder.decode<u16>());
     auto errors = TRY(decoder.decode<Requests::CertificateError>());
+    auto is_ntls = TRY(decoder.decode<bool>());
     auto elements = TRY(decoder.decode<Vector<Requests::CertificateChainElement>>());
 
     return Requests::CertificateInfo {
         .host = move(host),
         .port = port,
         .errors = errors,
+        .is_ntls = is_ntls,
         .elements = move(elements),
     };
 }

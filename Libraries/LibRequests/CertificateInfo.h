@@ -27,12 +27,13 @@ struct CertificateChainElement {
     ByteString pem;
 };
 
-// The certificate chain that a site presented, its leaf first, and the reasons why it was not trusted,
-// or None for a chain that verified.
+// The certificate chain that a site presented, its leaf first, the reasons why it was not trusted
+// (None for a chain that verified), and whether the connection was a TLCP/NTLS (national) one.
 struct CertificateInfo {
     ByteString host;
     u16 port {};
     CertificateError errors { CertificateError::None };
+    bool is_ntls { false };
     Vector<CertificateChainElement> elements;
 };
 

@@ -102,6 +102,7 @@ void CertificateDialog::show_certificate(size_t index)
     details += field_row("Valid until", qstring_from_ak_string(element.not_after));
     details += field_row("Serial number", qstring_from_ak_string(element.serial_number));
     details += field_row("Signature algorithm", qstring_from_ak_string(element.signature_algorithm));
+    details += field_row("Protocol", m_certificate.is_ntls ? "国密 TLCP" : "国际 TLS");
     details += field_row("SHA-256 fingerprint", qstring_from_ak_string(element.fingerprint_sha256));
     details += "</table>";
 

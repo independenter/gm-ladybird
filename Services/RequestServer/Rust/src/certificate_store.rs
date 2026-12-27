@@ -12,10 +12,12 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use crate::ipc_types::Requests_CertificateError;
 
-// A site's certificates, its leaf first, and the errors for which its last verification was refused.
+// A site's certificates, its leaf first, the errors for which its last verification was refused, and whether
+// the connection was a TLCP/NTLS one.
 struct CapturedChain {
     certificates: Vec<Vec<u8>>,
     errors: Requests_CertificateError,
+    is_ntls: bool,
 }
 
 // NB: Only the service's one thread touches this map, but the locks exist to make the static sound.
@@ -30,16 +32,23 @@ fn key(host: &str, port: u16) -> String {
 }
 
 /// Remembers the chain that the site at host:port presented, and why it was not trusted, replacing any earlier one.
-pub fn store_chain(host: &str, port: u16, certificates: Vec<Vec<u8>>, errors: Requests_CertificateError) {
+pub fn store_chain(
+    host: &str,
+    port: u16,
+    certificates: Vec<Vec<u8>>,
+    errors: Requests_CertificateError,
+    is_ntls: bool,
+) {
     if certificates.is_empty() {
         return;
     }
-    chains().insert(key(host, port), CapturedChain { certificates, errors });
+    chains().insert(key(host, port), CapturedChain { certificates, errors, is_ntls });
 }
 
-/// The chain that the site at host:port presented last, its leaf first, and why it was not trusted.
-pub fn chain_for(host: &str, port: u16) -> Option<(Vec<Vec<u8>>, Requests_CertificateError)> {
+/// The chain that the site at host:port presented last, its leaf first, why it was not trusted, and whether
+/// the connection was a TLCP/NTLS one.
+pub fn chain_for(host: &str, port: u16) -> Option<(Vec<Vec<u8>>, Requests_CertificateError, bool)> {
     chains()
         .get(&key(host, port))
-        .map(|captured| (captured.certificates.clone(), captured.errors))
+        .map(|captured| (captured.certificates.clone(), captured.errors, captured.is_ntls))
 }

@@ -1305,6 +1305,7 @@ void Tab::refresh_certificate_status()
         if (!certificate.has_value())
             return;
         m_location_edit->set_certificate_is_trusted(certificate->errors == Requests::CertificateError::None);
+        m_location_edit->set_certificate_is_ntls(certificate->is_ntls);
     });
 }
 

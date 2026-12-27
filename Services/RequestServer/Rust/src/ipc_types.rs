@@ -551,5 +551,7 @@ pub struct Requests_CertificateInfo {
     pub port: u16,
     /// Why the certificate was not trusted, or NONE for a chain that verified.
     pub errors: Requests_CertificateError,
+    /// Whether the connection was a TLCP/NTLS (national) one.
+    pub is_ntls: bool,
     pub elements: Vec<Requests_CertificateChainElement>,
 }

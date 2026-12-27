@@ -36,6 +36,7 @@ opaque_types!(
     CRYPTO_EX_DATA,
     EVP_MD,
     OPENSSL_STACK,
+    SSL,
     SSL_CIPHER,
     SSL_CTX,
     SSL_METHOD,
@@ -230,6 +231,9 @@ unsafe extern "C" {
     /// Gives the serial number that fits in a u64, failing for the ones that don't.
     pub fn ASN1_INTEGER_get_uint64(number: *const ASN1_INTEGER, result: *mut u64) -> c_int;
     pub fn X509_get_signature_nid(certificate: *const X509) -> c_int;
+    pub fn SSL_get_ex_data_X509_STORE_CTX_idx() -> c_int;
+    /// "NTLSv1.1" for a TLCP/NTLS connection, "TLSv1.2" etc. otherwise.
+    pub fn SSL_get_version(ssl: *const SSL) -> *const c_char;
     /// The short name of an object, such as "sha256WithRSAEncryption", or null for an unknown NID.
     pub fn OBJ_nid2sn(nid: c_int) -> *const c_char;
     /// Breaks a time into the fields of a `struct tm`, in UTC. Returns 1 on success.
