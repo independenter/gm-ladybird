@@ -426,6 +426,22 @@ NonnullRefPtr<Core::Promise<ByteString>> RemoteView::selected_text()
     return promise;
 }
 
+NonnullRefPtr<Core::Promise<Optional<Requests::CertificateInfo>>> RemoteView::certificate()
+{
+    auto promise = Core::Promise<Optional<Requests::CertificateInfo>>::construct();
+    if (m_view_id == 0) {
+        promise->reject(Error::from_errno(ECANCELED));
+        return promise;
+    }
+    HubConnection::the().async_view_get_certificate(view_id(), m_replies.track([promise](IPC::ReplyOr<Optional<Requests::CertificateInfo>> reply) {
+        if (!reply.is_error())
+            promise->resolve(reply.release_value());
+        else
+            promise->reject(Error::from_errno(ECANCELED));
+    }));
+    return promise;
+}
+
 void RemoteView::request_close_preflight(Function<void(bool)> on_complete)
 {
     if (m_view_id == 0) {

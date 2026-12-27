@@ -25,6 +25,7 @@ mod aia;
 mod alternative_services;
 mod byte_queue;
 mod certificate_exceptions;
+mod certificate_store;
 mod client;
 mod curl;
 mod curl_sys;

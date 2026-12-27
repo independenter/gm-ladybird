@@ -13,6 +13,7 @@
 #include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
 #include <LibCrypto/Authentication/HMAC.h>
+#include <LibRequests/CertificateInfo.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibHTTP/Cache/Utilities.h>
 #include <LibWebView/Application.h>
@@ -399,6 +400,26 @@ Optional<BrowsingSession::RejectedCertificate> RequestServerManager::rejected_ce
     if (rejections->size() != 1)
         return {};
     return rejections->first();
+}
+
+// The certificate chain that the site at the URL presented on its latest TLS connection, its leaf first, as the
+// first RequestServer of the session that captured one reports it.
+Optional<Requests::CertificateInfo> RequestServerManager::certificate_for(BrowsingSession& session, URL::URL const& url)
+{
+    // Pages without a host of their own, such as the certificate warning page, have no site whose certificate to show.
+    if (!url.host().has_value())
+        return {};
+    auto host = url.serialized_host().to_byte_string();
+    auto port = url.port_or_default();
+    for (auto& instance : m_instances) {
+        if (instance->session() != &session || instance->is_retired())
+            continue;
+        auto response = send_sync_to_helper<Messages::RequestServerControl::GetCertificate>(instance->control_client(), host, port);
+        if (!response || !response->certificate().has_value())
+            continue;
+        return response->take_certificate();
+    }
+    return {};
 }
 
 void RequestServerManager::trust_certificate(BrowsingSession& session, BrowsingSession::CertificateException const& certificate)

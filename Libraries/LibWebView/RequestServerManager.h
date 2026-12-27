@@ -17,6 +17,7 @@
 #include <LibCore/Promise.h>
 #include <LibCore/Timer.h>
 #include <LibRequests/CacheSizes.h>
+#include <LibRequests/CertificateInfo.h>
 #include <LibRequests/RequestClient.h>
 #include <LibRequests/RequestControlClient.h>
 #include <LibURL/Origin.h>
@@ -148,6 +149,9 @@ public:
 
     // Makes every RequestServer of the session accept the certificate, including those launched later.
     void trust_certificate(BrowsingSession&, BrowsingSession::CertificateException const&);
+
+    // The certificate chain that the site at the URL presented on its latest TLS connection, its leaf first.
+    Optional<Requests::CertificateInfo> certificate_for(BrowsingSession&, URL::URL const&);
 
     void disk_cache_settings_changed();
     void dns_settings_changed();

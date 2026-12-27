@@ -235,6 +235,8 @@ private:
     virtual void config_variable_changed(WebView::ConfigVariableID) override;
 
     void show_site_settings_popover();
+    void show_certificate_dialog();
+    void refresh_certificate_status();
     void refresh_site_settings_popover();
     void show_zoom_popover(QAction& zoom_level);
     void show_translation_menu();
@@ -292,6 +294,7 @@ private:
     bool m_is_loading { false };
     bool m_needs_attention { false };
     bool m_is_waiting_for_response { false };
+    u64 m_certificate_status_serial { 0 };
     // A tab that was not loaded keeps its favicon shrunk until its first load ends, as the loading ring takes the place
     // of the dashed ring.
     bool m_favicon_shrunk_until_loaded { false };

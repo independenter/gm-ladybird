@@ -12,6 +12,7 @@
 #include <AK/Queue.h>
 #include <Hub/View.h>
 #include <LibIPC/ReplyScope.h>
+#include <LibRequests/CertificateInfo.h>
 #include <LibWebView/ContextMenuRequest.h>
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/WebCompatReport.h>
@@ -162,6 +163,7 @@ public:
     void update_system_theme(Core::AnonymousBuffer const& theme) { HubConnection::the().async_view_set_system_theme(view_id(), theme); }
 
     NonnullRefPtr<Core::Promise<ByteString>> selected_text();
+    NonnullRefPtr<Core::Promise<Optional<Requests::CertificateInfo>>> certificate();
     void copy_selection() const { HubConnection::the().async_view_copy_selection(view_id()); }
     void cut_selection() const { HubConnection::the().async_view_cut_selection(view_id()); }
     void paste(Web::Clipboard::PasteMode mode) const { HubConnection::the().async_view_paste(view_id(), mode); }

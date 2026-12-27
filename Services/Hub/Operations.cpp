@@ -547,6 +547,11 @@ void hub_view_request_selected_text(View* view, PendingReply* reply)
     view->selected_text()->when_resolved([reply = Answer { reply }](ByteString& text) mutable { reply(text); });
 }
 
+void hub_view_get_certificate(View* view, PendingReply* reply)
+{
+    Answer { reply }(WebView::Application::request_server_manager().certificate_for(view->session(), view->displayed_url()));
+}
+
 void hub_view_request_close_preflight(View* view, PendingReply* reply)
 {
     view->request_close_preflight(Answer { reply });

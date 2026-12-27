@@ -91,6 +91,10 @@ public:
 
     // Asks for the site settings of the page whose address is shown.
     Function<void()> on_site_settings_requested;
+    // Asks for the certificate of the site whose address is shown.
+    Function<void()> on_certificate_requested;
+    // Tells whether the certificate of the site whose address is shown is trusted.
+    void set_certificate_is_trusted(bool is_trusted);
     // Asks for the page's zoom controls, shown when the zoom level in the field is clicked.
     Function<void()> on_zoom_requested;
     // Asks for the page's translation menu, shown when the translate button is clicked.
@@ -163,6 +167,8 @@ private:
     Autocomplete* m_autocomplete { nullptr };
     QToolButton* m_leading_icon_button { nullptr };
     bool m_shows_site_settings_button { false };
+    bool m_shows_certificate_button { false };
+    bool m_certificate_is_trusted { true };
     bool m_shows_editing_icon { false };
     QPointer<QWidget> m_site_settings_popover;
     QPointer<QMenu> m_context_menu;

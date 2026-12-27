@@ -394,6 +394,11 @@ LocationEdit::LocationEdit(QWidget* parent, WebView::Settings& settings, Nonnull
     m_leading_icon_button->setCursor(Qt::ArrowCursor);
     m_leading_icon_button->hide();
     connect(m_leading_icon_button, &QToolButton::clicked, this, [this] {
+        if (m_shows_certificate_button) {
+            if (on_certificate_requested)
+                on_certificate_requested();
+            return;
+        }
         if (on_site_settings_requested)
             on_site_settings_requested();
     });
@@ -923,6 +928,16 @@ void LocationEdit::contextMenuEvent(QContextMenuEvent* event)
     if (!added_paste_and_go_action)
         menu->addAction(paste_and_go_action);
 
+    if (m_url.has_value() && m_url->scheme() == "https"sv && on_certificate_requested) {
+        auto* certificate_action = new QAction(create_chrome_icon(ChromeIcon::Lock, Theme::chrome_palette(*this)), "View site certificate", menu);
+        connect(certificate_action, &QAction::triggered, this, [this] {
+            if (on_certificate_requested)
+                on_certificate_requested();
+        });
+        menu->addSeparator();
+        menu->addAction(certificate_action);
+    }
+
     execute_context_menu(*menu, event->globalPos());
 }
 
@@ -1443,6 +1458,14 @@ void LocationEdit::update_editing_icon()
 
 // Before the address, the field shows a button for the site's information, or a warning when the connection is not
 // secure. While the address is being edited, an icon for where it would go stands in the place of the site's button.
+void LocationEdit::set_certificate_is_trusted(bool is_trusted)
+{
+    if (m_certificate_is_trusted == is_trusted)
+        return;
+    m_certificate_is_trusted = is_trusted;
+    update_location_icon();
+}
+
 void LocationEdit::update_location_icon()
 {
     if (!m_leading_icon_button)
@@ -1473,6 +1496,7 @@ void LocationEdit::update_location_icon()
     };
 
     m_shows_site_settings_button = false;
+    m_shows_certificate_button = false;
     m_shows_editing_icon = false;
     m_leading_icon_button->setAttribute(Qt::WA_TransparentForMouseEvents, false);
 
@@ -1485,6 +1509,22 @@ void LocationEdit::update_location_icon()
         m_leading_icon_button->setIconSize({ 16, 16 });
         m_leading_icon_button->setFixedSize(LOCATION_SITE_SETTINGS_BUTTON_WIDTH, LOCATION_PILL_HEIGHT);
         m_leading_icon_button->setToolTip("Site settings");
+        show_indicator(LOCATION_TEXT_MARGIN_FOR_TEXT_X);
+    };
+
+    auto show_certificate_button = [&] {
+        update_indicator_style(false);
+        m_leading_icon_button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        m_leading_icon_button->setText({});
+        // A certificate that was not trusted gets a red lock, which reads as an alarm at a glance.
+        if (m_certificate_is_trusted)
+            m_leading_icon_button->setIcon(create_chrome_icon(ChromeIcon::Lock, Theme::chrome(*this).muted));
+        else
+            m_leading_icon_button->setIcon(create_chrome_icon(ChromeIcon::Lock, QColor { 0xd0, 0x30, 0x30 }));
+        m_shows_certificate_button = true;
+        m_leading_icon_button->setIconSize({ 16, 16 });
+        m_leading_icon_button->setFixedSize(LOCATION_SITE_SETTINGS_BUTTON_WIDTH, LOCATION_PILL_HEIGHT);
+        m_leading_icon_button->setToolTip(m_certificate_is_trusted ? "View site certificate" : "The certificate of this site is not trusted");
         show_indicator(LOCATION_TEXT_MARGIN_FOR_TEXT_X);
     };
 
@@ -1533,8 +1573,12 @@ void LocationEdit::update_location_icon()
 
     // NB: Pages without a site of their own, such as about:blank, show the icon too, so there is always one in its
     //     place.
+    auto is_showing_https_url_for_display = m_url.has_value() && m_url->scheme() == "https"sv;
+
     if (is_showing_insecure_url_for_display)
         show_not_secure_indicator();
+    else if (is_showing_https_url_for_display)
+        show_certificate_button();
     else
         show_site_settings_button();
     set_panel_open(*m_leading_icon_button, m_site_settings_popover && m_site_settings_popover->isVisible());

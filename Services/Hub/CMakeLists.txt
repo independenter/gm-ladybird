@@ -10,7 +10,7 @@ compile_ipc(HubServer.ipc HubServerEndpoint.h)
 add_library(hubipc STATIC ${SOURCES})
 target_include_directories(hubipc PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/../..)
 target_include_directories(hubipc PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
-target_link_libraries(hubipc PRIVATE LibCore LibGfx LibHTTP LibIPC LibURL LibWebView)
+target_link_libraries(hubipc PRIVATE LibCore LibGfx LibHTTP LibIPC LibRequests LibURL LibWebView)
 
 import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME hub_service FEATURES allocator FFI_HEADERS HubRustFFI.h HubArguments.h HubCalls.h)
 # The copy of libgfx_rust in the archive calls HarfBuzz, which it leaves to its users to link.

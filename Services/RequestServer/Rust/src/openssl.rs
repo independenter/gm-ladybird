@@ -216,7 +216,6 @@ impl CertificateRef<'_> {
     }
 
     /// The certificate's DER encoding.
-    #[cfg(target_os = "macos")]
     pub fn to_der(self) -> Option<Vec<u8>> {
         let mut der = std::ptr::null_mut();
         // SAFETY: The certificate is alive, and is encoded into memory that OpenSSL allocates and that is freed here,
@@ -230,6 +229,167 @@ impl CertificateRef<'_> {
             CRYPTO_free(der.cast(), c"".as_ptr(), 0);
             Some(encoding)
         }
+    }
+
+    /// The certificate's PEM encoding, ready to save.
+    pub fn to_pem(self) -> Option<String> {
+        /// The base64 alphabet, without its padding.
+        const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+        let der = self.to_der()?;
+        let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
+        for chunk in der.chunks(3) {
+            let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+            let values = [
+                (b[0] >> 2) as usize,
+                (((b[0] & 0b0000_0011) << 4) | (b[1] >> 4)) as usize,
+                (((b[1] & 0b0000_1111) << 2) | (b[2] >> 6)) as usize,
+                (b[2] & 0b0011_1111) as usize,
+            ];
+            for (i, value) in values.iter().enumerate() {
+                // The last characters of a final partial chunk are padding instead.
+                pem.push(if chunk.len() == 3 || i < chunk.len() {
+                    ALPHABET[*value] as char
+                } else {
+                    '='
+                });
+            }
+            pem.push('\n');
+        }
+        pem.push_str("-----END CERTIFICATE-----\n");
+        Some(pem)
+    }
+
+    /// A name, such as the subject or the issuer, in OpenSSL's "oneline" form.
+    fn name_oneline(name: *mut X509_NAME) -> String {
+        let mut buffer = [0 as c_char; 1024];
+        // SAFETY: The name is alive, and the text is written within the buffer, with a NUL after it.
+        let written = unsafe { X509_NAME_oneline(name, buffer.as_mut_ptr(), buffer.len() as c_int) };
+        if written.is_null() {
+            clear_errors();
+            return String::new();
+        }
+        // SAFETY: The call above wrote a NUL-terminated string into the buffer.
+        unsafe { CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned() }
+    }
+
+    /// Who the certificate names, in OpenSSL's "oneline" form.
+    pub fn subject(self) -> String {
+        // SAFETY: The certificate is alive.
+        Self::name_oneline(unsafe { X509_get_subject_name(self.as_ptr()) })
+    }
+
+    /// Who the certificate's issuer names, in OpenSSL's "oneline" form.
+    pub fn issuer(self) -> String {
+        // SAFETY: The certificate is alive.
+        Self::name_oneline(unsafe { X509_get_issuer_name(self.as_ptr()) })
+    }
+
+    /// The host names and IP addresses that the certificate is valid for, without its subject common name.
+    pub fn subject_alternative_names(self) -> Vec<String> {
+        let mut names = Vec::new();
+
+        // SAFETY: The certificate is alive. This extension decodes to a stack of general names, which the caller of
+        //         the decoder owns and which is freed here. A certificate without the extension gives a null stack,
+        //         which has no entries and is fine to free.
+        unsafe {
+            let general_names: *mut OPENSSL_STACK = X509_get_ext_d2i(
+                self.as_ptr(),
+                NID_subject_alt_name,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+            .cast();
+            for i in 0..stack_length(general_names) {
+                let general_name = OPENSSL_sk_value(general_names, i).cast::<GENERAL_NAME>();
+                let name = (*general_name).d;
+                let length = usize::try_from(ASN1_STRING_length(name)).unwrap_or(0);
+                let bytes = ak::slice_from_raw_parts(ASN1_STRING_get0_data(name), length);
+                match (*general_name).type_ {
+                    GEN_DNS => names.push(String::from_utf8_lossy(bytes).into_owned()),
+                    GEN_IPADD => match length {
+                        4 => names.push(format!("{}.{}.{}.{}", bytes[0], bytes[1], bytes[2], bytes[3])),
+                        16 => {
+                            let groups = bytes.chunks(2).map(|group| format!("{:02x}{:02x}", group[0], group[1]));
+                            names.push(groups.collect::<Vec<_>>().join(":"));
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            if !general_names.is_null() {
+                GENERAL_NAMES_free(general_names);
+            }
+        }
+
+        names
+    }
+
+    /// A time of the certificate's validity period, such as its start or its end, as "YYYY-MM-DD HH:MM:SS UTC".
+    fn time_string(time: *const ASN1_TIME) -> String {
+        let mut broken_down = Tm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 0,
+            tm_mon: 0,
+            tm_year: 0,
+            tm_wday: 0,
+            tm_yday: 0,
+            tm_isdst: 0,
+            tm_gmtoff: 0,
+            tm_zone: std::ptr::null(),
+        };
+        // SAFETY: The time is alive, and the struct is one that ASN1_TIME_to_tm() fills in.
+        if unsafe { ASN1_TIME_to_tm(time, &raw mut broken_down) } != 1 {
+            clear_errors();
+            return String::new();
+        }
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+            broken_down.tm_year + 1900,
+            broken_down.tm_mon + 1,
+            broken_down.tm_mday,
+            broken_down.tm_hour,
+            broken_down.tm_min,
+            broken_down.tm_sec
+        )
+    }
+
+    /// When the certificate's validity period starts.
+    pub fn not_before(self) -> String {
+        // SAFETY: The certificate is alive.
+        Self::time_string(unsafe { X509_get0_notBefore(self.as_ptr()) })
+    }
+
+    /// When the certificate's validity period ends.
+    pub fn not_after(self) -> String {
+        // SAFETY: The certificate is alive.
+        Self::time_string(unsafe { X509_get0_notAfter(self.as_ptr()) })
+    }
+
+    /// The certificate's serial number, in hex, or an empty string if it is too large for a u64.
+    pub fn serial_number(self) -> String {
+        let mut serial: u64 = 0;
+        // SAFETY: The certificate is alive, and keeps its serial number alive.
+        if unsafe { ASN1_INTEGER_get_uint64(X509_get0_serialNumber(self.as_ptr()), &raw mut serial) } != 1 {
+            clear_errors();
+            return String::new();
+        }
+        format!("{serial:x}")
+    }
+
+    /// The short name of the algorithm that the certificate is signed with, such as "sha256WithRSAEncryption".
+    pub fn signature_algorithm(self) -> String {
+        // SAFETY: The certificate is alive, and a known NID names a string that lives forever.
+        let name = unsafe { OBJ_nid2sn(X509_get_signature_nid(self.as_ptr())) };
+        if name.is_null() {
+            clear_errors();
+            return String::new();
+        }
+        // SAFETY: The name ends with a NUL.
+        unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned()
     }
 
     /// Whether the certificate's validity period is over.

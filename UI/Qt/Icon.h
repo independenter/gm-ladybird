@@ -51,6 +51,7 @@ enum class ChromeIcon {
     ContentBlocking,
     Moon,
     SiteSettings,
+    Lock,
     Microphone,
     Camera,
     Display,

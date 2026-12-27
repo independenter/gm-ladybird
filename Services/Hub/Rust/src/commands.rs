@@ -270,6 +270,17 @@ impl Handler for Rc<Service> {
         Ok(())
     }
 
+    fn view_get_certificate(
+        &mut self,
+        message: messages::ViewGetCertificate,
+        reply: Reply<messages::ViewGetCertificateResponse>,
+    ) -> Result<(), Misbehavior> {
+        if let Some(view) = self.browser.find(message.view_id) {
+            message.apply(view, reply);
+        }
+        Ok(())
+    }
+
     fn view_request_page_dumps(
         &mut self,
         message: messages::ViewRequestPageDumps,

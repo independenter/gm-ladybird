@@ -1,3 +1,4 @@
+#include <LibRequests/CertificateInfo.h>
 #include <AK/JsonValue.h>
 #include <LibHTTP/Cache/CacheMode.h>
 #include <LibHTTP/Cookie/IncludeCredentials.h>
@@ -199,6 +200,8 @@ endpoint HubServer
     view_reset_compositor_layer_raster_counts(u64 view_id) =|
     view_save_screenshot(u64 view_id, Gfx::ShareableBitmap bitmap) =|
     view_request_selected_text(u64 view_id) => async (ByteString text)
+    // The certificate chain that the site of the view presented on its latest TLS connection, its leaf first.
+    view_get_certificate(u64 view_id) => async (Optional<Requests::CertificateInfo> certificate)
     view_request_close_preflight(u64 view_id) => async (bool may_close)
     view_request_page_dumps(u64 view_id) => async (String dumps)
     request_platform_features_description() => async (ByteString description)

@@ -45,11 +45,27 @@ opaque_types!(
     X509_VERIFY_PARAM,
 );
 
-#[cfg(target_os = "macos")]
+opaque_types!(ASN1_INTEGER);
 opaque_types!(ASN1_TIME);
 
-#[cfg(test)]
 opaque_types!(X509_NAME);
+
+/// `struct tm`, as glibc and the other platforms' C libraries lay it out. `ASN1_TIME_to_tm()` fills the fields up to
+/// `tm_isdst` and leaves the rest alone.
+#[repr(C)]
+pub struct Tm {
+    pub tm_sec: c_int,
+    pub tm_min: c_int,
+    pub tm_hour: c_int,
+    pub tm_mday: c_int,
+    pub tm_mon: c_int,
+    pub tm_year: c_int,
+    pub tm_wday: c_int,
+    pub tm_yday: c_int,
+    pub tm_isdst: c_int,
+    pub tm_gmtoff: c_long,
+    pub tm_zone: *const c_char,
+}
 
 /// `GENERAL_NAME`. Every member of the union `d` is a pointer, and the service only reads the names that are strings.
 #[repr(C)]
@@ -202,10 +218,22 @@ unsafe extern "C" {
     pub fn X509_check_ip_asc(certificate: *mut X509, address: *const c_char, flags: c_uint) -> c_int;
     pub fn X509_verify_cert(context: *mut X509_STORE_CTX) -> c_int;
     pub fn X509_verify_cert_error_string(error: c_long) -> *const c_char;
-    #[cfg(test)]
     pub fn X509_get_subject_name(certificate: *const X509) -> *mut X509_NAME;
     #[cfg(test)]
     pub fn X509_NAME_get_text_by_NID(name: *const X509_NAME, nid: c_int, buffer: *mut c_char, length: c_int) -> c_int;
+
+    /// Prints a name in OpenSSL's "oneline" form, such as "C = SE, CN = Example CA". The text is NUL-terminated and
+    /// lives no longer than the buffer, which must hold at least a NUL.
+    pub fn X509_NAME_oneline(name: *const X509_NAME, buffer: *mut c_char, length: c_int) -> *mut c_char;
+    pub fn X509_get_issuer_name(certificate: *const X509) -> *mut X509_NAME;
+    pub fn X509_get0_serialNumber(certificate: *const X509) -> *const ASN1_INTEGER;
+    /// Gives the serial number that fits in a u64, failing for the ones that don't.
+    pub fn ASN1_INTEGER_get_uint64(number: *const ASN1_INTEGER, result: *mut u64) -> c_int;
+    pub fn X509_get_signature_nid(certificate: *const X509) -> c_int;
+    /// The short name of an object, such as "sha256WithRSAEncryption", or null for an unknown NID.
+    pub fn OBJ_nid2sn(nid: c_int) -> *const c_char;
+    /// Breaks a time into the fields of a `struct tm`, in UTC. Returns 1 on success.
+    pub fn ASN1_TIME_to_tm(time: *const ASN1_TIME, result: *mut Tm) -> c_int;
 
     /// Frees a `STACK_OF(ACCESS_DESCRIPTION)` and what it holds.
     pub fn AUTHORITY_INFO_ACCESS_free(authority_info_access: *mut OPENSSL_STACK);
@@ -239,14 +267,18 @@ unsafe extern "C" {
     pub fn X509_VERIFY_PARAM_set1(to: *mut X509_VERIFY_PARAM, from: *const X509_VERIFY_PARAM) -> c_int;
 }
 
-// Used only by the macOS system trust support.
-#[cfg(target_os = "macos")]
+// Used by the macOS system trust support, and by the certificate viewer.
 unsafe extern "C" {
     pub fn i2d_X509(certificate: *const X509, output: *mut *mut c_uchar) -> c_int;
     pub fn CRYPTO_free(memory: *mut c_void, file: *const c_char, line: c_int);
-    pub fn X509_cmp_current_time(time: *const ASN1_TIME) -> c_int;
     pub fn X509_get0_notBefore(certificate: *const X509) -> *const ASN1_TIME;
     pub fn X509_get0_notAfter(certificate: *const X509) -> *const ASN1_TIME;
+}
+
+// Used only by the macOS system trust support.
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    pub fn X509_cmp_current_time(time: *const ASN1_TIME) -> c_int;
     pub fn X509_STORE_get0_objects(store: *const X509_STORE) -> *mut OPENSSL_STACK;
     pub fn X509_STORE_up_ref(store: *mut X509_STORE) -> c_int;
     pub fn X509_STORE_free(store: *mut X509_STORE);

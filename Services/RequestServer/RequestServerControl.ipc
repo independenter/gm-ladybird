@@ -4,6 +4,7 @@
 #include <LibHTTP/Proxy.h>
 #include <LibRequests/CacheSizes.h>
 #include <LibRequests/CertificateError.h>
+#include <LibRequests/CertificateInfo.h>
 #include <LibRequests/RequestTimingInfo.h>
 #include <LibURL/URL.h>
 #include <RequestServer/IsPrivate.h>
@@ -57,6 +58,10 @@ endpoint RequestServerControl
 
     // Synchronous so the exception applies before the UI process reloads.
     trust_certificate(ByteString host, u16 port, ByteString fingerprint, Requests::CertificateError errors, ByteString error_details) => ()
+
+    // The certificate chain that the site at host:port presented on its latest TLS connection, its leaf first.
+    // nothing if no chain was captured for it yet. Synchronous so the certificate viewer can ask for it on demand.
+    get_certificate(ByteString host, u16 port) => (Optional<Requests::CertificateInfo> certificate)
 
     set_performance_monitor_enabled(bool enabled) =|
 

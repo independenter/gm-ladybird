@@ -410,6 +410,8 @@ static constexpr auto SIDEBAR_ICON_PATH = "M3.5 2.5h9a2 2 0 0 1 2 2v7a2 2 0 0 1-
 static constexpr auto DOWNLOAD_ICON_PATH = "M7.5 1.5v9M3.5 6.5l4 4 4-4M2.5 13.5h10"sv;
 static constexpr auto AUDIO_ICON_PATH = "M1.5 5.5h2l4-3v10l-4-3h-2zM10.5 4.5c1.3.8 2 1.8 2 3s-.7 2.2-2 3"sv;
 static constexpr auto MUTED_ICON_PATH = "M1.5 5.5h2l4-3v10l-4-3h-2zM10.5 5.5l4 4M14.5 5.5l-4 4"sv;
+// A padlock: a rounded body below, closed by a shackle whose ends drop behind the body's shoulders.
+static constexpr auto LOCK_ICON_PATH = "M4 7.5h8a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM5.5 7.5v-2a2 2 0 0 1 4 0v2M7.5 10v2.01"sv;
 static constexpr auto WARNING_ICON_PATH = "M7.5 1.5l6.5 12H1zM7.5 5.5v4M7.5 11.5v.01"sv;
 static constexpr auto SEARCH_ICON_PATH = "M6.5 1.5a5 5 0 1 1 0 10a5 5 0 1 1 0-10zM10.5 10.5l4 4"sv;
 static constexpr auto ZOOM_OUT_ICON_PATH = "M2.5 7.5h10"sv;
@@ -499,6 +501,8 @@ static StringView chrome_icon_path(ChromeIcon icon)
         return MOON_ICON_PATH;
     case ChromeIcon::SiteSettings:
         return SITE_SETTINGS_ICON_PATH;
+    case ChromeIcon::Lock:
+        return LOCK_ICON_PATH;
     case ChromeIcon::Microphone:
         return MICROPHONE_ICON_PATH;
     case ChromeIcon::Camera:
@@ -1038,6 +1042,7 @@ static ChromeIconEngine::Colors chrome_icon_colors(ChromeIcon icon, QPalette con
     case ChromeIcon::Star:
     case ChromeIcon::StarFilled:
     case ChromeIcon::SiteSettings:
+    case ChromeIcon::Lock:
     case ChromeIcon::Search:
     case ChromeIcon::Globe:
     case ChromeIcon::Volume:

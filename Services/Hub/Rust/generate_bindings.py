@@ -117,6 +117,7 @@ EXTENSION_PLACES_METHODS = {
 }
 
 CUSTOM_VIEW_CALLS = {
+    "get_certificate",
     "enqueue_key_event",
     "enqueue_mouse_event",
     "enqueue_drag_event",

@@ -16,6 +16,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::certificate_exceptions::has_certificate_exception;
+use crate::certificate_store;
 use crate::ipc_types::Requests_CertificateError;
 use crate::openssl::{self, Certificate, CertificateRef, VerificationContext};
 use crate::openssl_sys::*;
@@ -296,6 +297,34 @@ impl VerificationFailure {
     }
 }
 
+/// Remembers the chain that the site presented, whether it verified or not, for the certificate viewer of the UI
+/// process. Its leaf comes first.
+fn capture_presented_chain(context: &VerificationContext<'_>, collector: &AiaCollector) {
+    let leaf = context.certificate();
+    let leaf = match leaf {
+        Some(leaf) => leaf,
+        None => return,
+    };
+
+    // The chain that the verification built starts with the leaf, unless it built none, which leaves the leaf alone.
+    let chain_certificates: Vec<CertificateRef<'_>> = context.chain().iter().collect();
+    let mut chain: Vec<Vec<u8>> = Vec::new();
+    let leaf_starts_the_chain = chain_certificates.first().is_some_and(|first| first.is_same_as(leaf));
+    if !leaf_starts_the_chain {
+        chain.extend(leaf.to_der());
+    }
+    chain.extend(chain_certificates.iter().filter_map(|certificate| certificate.to_der()));
+
+    // The reasons for which this certificate was refused, if it was, are shown with it.
+    let errors = collector
+        .rejected_certificate
+        .borrow()
+        .as_ref()
+        .map(|rejection| rejection.errors)
+        .unwrap_or_default();
+    certificate_store::store_chain(&collector.host, collector.port, chain, errors);
+}
+
 /// Verifies past OpenSSL's first error so that the user can review all failures, including checks that an untrusted
 /// chain would skip, such as certificate purpose. `result` is what the verification of `context` returned for `leaf`.
 fn verification_failure(
@@ -497,6 +526,11 @@ fn verify(context: &mut VerificationContext<'_>, collector: Option<&AiaCollector
     drop(untrusted);
     if accepted_by_exception {
         result = 1;
+    }
+
+    // Whatever the verdict, remember the chain that the site presented, for the certificate viewer of the UI process.
+    if let Some(collector) = site_collector {
+        capture_presented_chain(context, collector);
     }
 
     let checks_host_name = site_collector.is_some_and(|collector| collector.checks_host_name.get());

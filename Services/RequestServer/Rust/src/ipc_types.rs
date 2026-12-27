@@ -528,3 +528,28 @@ pub enum Requests_ExportedRequestBody {
         timing_info: Requests_RequestTimingInfo,
     },
 }
+
+/// `Requests::CertificateChainElement`: one certificate of a site's certificate chain, with the fields that a
+/// certificate viewer shows. The PEM is the DER wrapped in the standard armor, ready to save.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Requests_CertificateChainElement {
+    pub subject: Utf8String,
+    pub issuer: Utf8String,
+    pub subject_alternative_names: Vec<Utf8String>,
+    pub not_before: Utf8String,
+    pub not_after: Utf8String,
+    pub serial_number: Utf8String,
+    pub signature_algorithm: Utf8String,
+    pub fingerprint_sha256: Utf8String,
+    pub pem: Utf8String,
+}
+
+/// `Requests::CertificateInfo`: the certificate chain that a site presented, its leaf first.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+pub struct Requests_CertificateInfo {
+    pub host: ByteString,
+    pub port: u16,
+    /// Why the certificate was not trusted, or NONE for a chain that verified.
+    pub errors: Requests_CertificateError,
+    pub elements: Vec<Requests_CertificateChainElement>,
+}

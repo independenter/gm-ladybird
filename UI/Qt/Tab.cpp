@@ -22,6 +22,7 @@
 #include <UI/Qt/BookmarkPopover.h>
 #include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/CertificateDialog.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
@@ -255,6 +256,9 @@ void Tab::initialize(Optional<u64> hub_view_id)
     m_location_edit->on_site_settings_requested = [this] {
         show_site_settings_popover();
     };
+    m_location_edit->on_certificate_requested = [this] {
+        show_certificate_dialog();
+    };
     m_location_edit->on_zoom_requested = [this, zoom_level] {
         show_zoom_popover(*zoom_level);
     };
@@ -379,6 +383,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
         if (m_host_lookup.committed())
             dismiss_host_suggestion();
         m_location_edit->set_url(url);
+        refresh_certificate_status();
     };
 
     m_location_edit->on_navigation = [this](auto input, auto fallback_url, auto destination_kind) {
@@ -1271,6 +1276,36 @@ static QString explanation_for_page_without_site(URL::URL const& url)
     if (url.scheme().is_one_of("http"sv, "https"sv))
         return QStringLiteral("This page has no site settings.");
     return QStringLiteral("Pages that are not from a website have no site settings.");
+}
+
+void Tab::show_certificate_dialog()
+{
+    view().certificate()->when_resolved([this](Optional<Requests::CertificateInfo> const& certificate) {
+        if (!certificate.has_value() || certificate->elements.is_empty()) {
+            show_notice_dialog(window(), "Site certificate", "No certificate was captured",
+                "The site's certificate is captured when Ladybird contacts the site over HTTPS. Visit it first, then view its certificate.");
+            return;
+        }
+
+        auto* dialog = new CertificateDialog(window(), *certificate);
+        dialog->present();
+    });
+}
+
+// A lock of the address field is a warning when the certificate of the site was not trusted, so the status of the
+// last certificate that the site presented reaches the field as soon as it is known.
+void Tab::refresh_certificate_status()
+{
+    auto serial = ++m_certificate_status_serial;
+    view().certificate()->when_resolved([this, serial](Optional<Requests::CertificateInfo> const& certificate) {
+        if (serial != m_certificate_status_serial)
+            return;
+        // Pages without a site of their own, such as the certificate warning page, say nothing about the last site,
+        // whose status the field keeps showing.
+        if (!certificate.has_value())
+            return;
+        m_location_edit->set_certificate_is_trusted(certificate->errors == Requests::CertificateError::None);
+    });
 }
 
 void Tab::show_site_settings_popover()

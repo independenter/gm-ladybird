@@ -591,6 +591,45 @@ impl request_server_control::Handler for Rc<Server> {
         Ok(control::TrustCertificateResponse)
     }
 
+    fn get_certificate(
+        &mut self,
+        message: control::GetCertificate,
+    ) -> Result<control::GetCertificateResponse, Misbehavior> {
+        use crate::certificate_store;
+        use crate::ipc_types::{Requests_CertificateChainElement, Requests_CertificateInfo};
+        use crate::openssl::Certificate;
+
+        let host = String::from_utf8_lossy(&message.host.0).into_owned();
+        let certificate = certificate_store::chain_for(&host, message.port).map(|(chain, errors)| Requests_CertificateInfo {
+            host: ByteString(host.into_bytes()),
+            port: message.port,
+            errors,
+            elements: chain
+                .iter()
+                .filter_map(|der| {
+                    let certificate = Certificate::from_der(der)?;
+                    let reference = certificate.as_ref();
+                    Some(Requests_CertificateChainElement {
+                        subject: reference.subject().into(),
+                        issuer: reference.issuer().into(),
+                        subject_alternative_names: reference
+                            .subject_alternative_names()
+                            .into_iter()
+                            .map(Into::into)
+                            .collect(),
+                        not_before: reference.not_before().into(),
+                        not_after: reference.not_after().into(),
+                        serial_number: reference.serial_number().into(),
+                        signature_algorithm: reference.signature_algorithm().into(),
+                        fingerprint_sha256: reference.fingerprint().into(),
+                        pem: reference.to_pem()?.into(),
+                    })
+                })
+                .collect(),
+        });
+        Ok(control::GetCertificateResponse { certificate })
+    }
+
     fn designate_request_adopter(
         &mut self,
         designation: control::DesignateRequestAdopter,
