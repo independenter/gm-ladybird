@@ -1,0 +1,26 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b42a5b4..fe36096 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -191,13 +191,14 @@ if(ENABLE_OPENSSL)
+   set(OPENSSL_INCLUDE_DIRS  ${OPENSSL_INCLUDE_DIR})
+   set(HAVE_OPENSSL TRUE)
+   if(HAVE_SSL_PROVIDE_QUIC_DATA)
+-    if(HAVE_LIBRESSL_VERSION_NUMBER)
+-      set(HAVE_QUICTLS FALSE)
+-      set(HAVE_LIBRESSL TRUE)
+-    else()
+-      set(HAVE_QUICTLS TRUE)
+-      set(HAVE_LIBRESSL FALSE)
+-    endif()
++    # NB: Ladybird builds against Tongsuo, an OpenSSL fork whose SSL_set_quic_method() signature is
++    #     OpenSSL 3.5's, not quictls'. Neither the quictls nor the LibreSSL crypto backend compiles
++    #     against it, so only the native OpenSSL backend is built. The check above only looks for
++    #     SSL_set_quic_tls_cbs() where SSL_provide_quic_data() is missing, which would leave the
++    #     native backend off for Tongsuo, so turn it on here.
++    set(HAVE_QUICTLS FALSE)
++    set(HAVE_LIBRESSL FALSE)
++    set(HAVE_SSL_SET_QUIC_TLS_CBS TRUE)
+   else()
+     set(HAVE_QUICTLS FALSE)
+   endif()

@@ -1,0 +1,3 @@
+[submodule "Libraries/Tongsuo"]
+	path = Libraries/Tongsuo
+	url = https://github.com/Tongsuo-Project/Tongsuo.git
