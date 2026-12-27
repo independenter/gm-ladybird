@@ -1,0 +1,193 @@
+# Debian 13 (trixie) 构建 Ladybird 笔记
+
+Debian 13 仓库的 Qt 是 6.8.2，低于 Ladybird 要求的 6.10+，所以系统 Qt 只装开发依赖兜底，
+实际构建用 aqtinstall 装的 Qt 6.10.x。
+
+## 第一步：安装系统依赖
+
+```bash
+sudo apt install autoconf autoconf-archive automake build-essential ccache cmake \
+  curl fonts-liberation2 git glslang-tools libdrm-dev libgl1-mesa-dev libncurses-dev \
+  libpipewire-0.3-dev libpulse-dev libtool libwayland-dev libxcb-icccm4-dev nasm \
+  ninja-build pkg-config python3-venv qt6-base-dev qt6-positioning-dev \
+  qt6-tools-dev-tools qt6-wayland tar unzip zip
+```
+
+## 第二步：用 aqtinstall 安装 Qt 6.10+
+
+> Debian 13 的 pip 受 PEP 668 保护，`pip install --user` 会报
+> `externally-managed-environment`，所以用 pipx 装 aqtinstall。
+
+```bash
+sudo apt install pipx
+pipx ensurepath        # 把 ~/.local/bin 加进 PATH，之后重开终端或 source ~/.zshrc
+pipx install aqtinstall
+```
+
+查看可用版本（注意新版 aqt 主机名是 `linux`，不是 `linux_x64`）：
+
+```bash
+aqt list-qt linux desktop | grep '^6\.10'
+# 6.10.0 6.10.1 6.10.2 6.10.3
+```
+
+安装到 `/data/Qt`（Qt 本体约 1GB+）：
+
+```bash
+aqt install-qt linux desktop 6.10.3 linux_gcc_64 --outputdir /data/Qt
+```
+
+如果提示架构名不对，先看可用架构：
+
+```bash
+aqt list-qt linux desktop --arch 6.10.3
+```
+
+### 补装附加模块（必须）
+
+aqt 默认不装附加模块，首次配置会报
+`Failed to find required Qt component "Positioning"`。Ladybird 还需要
+qtlocation（内含 Positioning）等模块，用 `-m` 补装：
+
+```bash
+aqt install-qt linux desktop 6.10.3 linux_gcc_64 -m qtlocation --outputdir /data/Qt
+```
+
+> 踩坑记录：Qt6 里 Positioning 已经拆成独立模块 `qtpositioning`，
+> 实际需要装的是它（不是/不只是 qtlocation）：
+>
+> ```bash
+> aqt install-qt linux desktop 6.10.3 linux_gcc_64 -m qtpositioning --outputdir /data/Qt
+> ```
+>
+> 装完确认 `ls /data/Qt/6.10.3/gcc_64/lib/cmake/ | grep -i position`
+> 能看到 `Qt6Positioning`。
+
+查看可用模块（多个用逗号分隔一次装齐，如 `-m qtlocation,qtpositioning`）：
+
+```bash
+aqt list-qt linux desktop --modules 6.10.3 linux_gcc_64
+```
+
+验证安装：
+
+```bash
+ls /data/Qt/6.10.3/gcc_64/lib/cmake/Qt6
+```
+
+## 第三步：构建运行
+
+带 `CMAKE_PREFIX_PATH` 指向自装 Qt（CMake 会读这个环境变量）：
+
+```bash
+CMAKE_PREFIX_PATH=/data/Qt/6.10.3/gcc_64 ./Meta/ladybird.py run
+```
+
+### 踩坑：Noto Emoji LICENSE 下载失败
+
+首次配置时 CMake 会从 GitHub raw / web.archive.org 下载 Noto Emoji 字体和
+LICENSE，网络抖动会直接报
+`Failed to download ... from any source` 导致 configure 中断。
+
+字体文件通常已下载成功（`Build/caches/NotoEmoji/<hash>/Noto-COLRv1.ttf`），
+只差 LICENSE。手动补一个即可：
+
+```bash
+curl -sL -o Build/caches/NotoEmoji/8998f5dd683424a73e2314a8c1f1e359c19e8742/LICENSE \
+  https://raw.githubusercontent.com/googlefonts/noto-emoji/8998f5dd683424a73e2314a8c1f1e359c19e8742/fonts/LICENSE
+```
+
+然后重跑构建命令。
+
+### 踩坑：GCC 编译 LibIPC 报错（上游按 Clang 写的）
+
+编译到 `Libraries/LibIPC/RawMessage.cpp` 时 GCC 报：
+
+```
+error: operands to ‘?:’ have different types ‘std::nullptr_t’ and
+  ‘IPC::RawMessage::hand_to_rust(...)::<lambda(void*)>’
+```
+
+原因：`make_reply_poster = !reply_poster() ? nullptr : [](void*){...}` 三元运算符
+一边是 `nullptr` 一边是 lambda，Clang 接受但 GCC 不接受（上游用 Clang 开发）。
+本地临时修复（增量构建已验证）：把三元改成先声明的函数指针变量：
+
+```cpp
+FfiThreadSafeMessagePoster (*make_reply_poster)(void*) = nullptr;
+if (reply_poster())
+    make_reply_poster = [](void* outcome) { return static_cast<Outcome*>(outcome)->message.reply_poster()->to_ffi_with_one_reference(); };
+```
+
+（上游修复后记得 `git checkout` 还原这个文件。）
+
+> 提示：如果不想逐个修 GCC 兼容问题，也可以直接用 clang 编译：
+> `CMAKE_PREFIX_PATH=... CC=clang CXX=clang++ ./Meta/ladybird.py run`
+> （需要 `sudo apt install clang`）。
+
+### 踩坑：同款 GCC 三元报错第二处（LocalNavigable.cpp）
+
+`Libraries/LibWeb/HTML/LocalNavigable.cpp` 的
+`transport.has_value() ? transport->handle : nullptr` 同样混用
+`NonnullRefPtr` 和 `nullptr`。修复：给第一边包一层目标参数类型：
+
+```cpp
+transport.has_value() ? RefPtr<Fetch::Engine::NetworkTransportHandle> { transport->handle } : nullptr
+```
+
+这类 `?: 混类型` 报错大概率还会出现，套路一致：把三元两边统一成显式类型。
+
+## 构建结果（2026-12-27）
+
+### 踩坑：`run` 后面直接跟网址会报错
+
+`./Meta/ladybird.py run https://...` 会把网址误传给 ninja 当编译目标，
+报 `ninja: error: unknown target 'https:/ladybird.org'`。这个版本的脚本
+不支持这么传参 —— 直接 `run` 启动后在地址栏输入网址即可。
+
+以上两处 GCC 补丁修完后，master 分支用系统 GCC 编译通过并成功启动。
+日志末尾的两条运行时警告均为良性：
+
+- `VA-API could not be initialized`：视频硬件加速不可用，不影响使用。
+- `Failed to register with host portal`：Flatpak 门户注册失败，不影响使用。
+
+以后启动/增量构建：
+
+```bash
+CMAKE_PREFIX_PATH=/data/Qt/6.10.3/gcc_64 ./Meta/ladybird.py run
+```
+
+注意：`Libraries/LibIPC/RawMessage.cpp` 和
+`Libraries/LibWeb/HTML/LocalNavigable.cpp` 带有本地 GCC 兼容补丁
+（已以两个本地 commit 提交到 master，见 `git log`），`git pull` 后如果上游
+还没修，可能需要手动套用；上游修复后可以用 `git checkout` 还原这两个文件。
+
+### 站点证书查看（本机新增功能）
+
+已在本机 master 上实现了站点证书查看器（上游还没有此功能）：
+
+- **入口**：https 页面地址栏左侧的**锁形图标**，点击或右键地址栏选
+  "View site certificate"。
+- **显示**：按证书链逐张显示 Subject / Issuer / SAN / 有效期 / 序列号 /
+  签名算法 / SHA-256 指纹，下拉框可切换链中的证书。
+- **保存**：每张证书可点 "Save…" 导出 PEM 文件（`openssl x509 -in xxx -text` 可核对）。
+- **实现要点**：TLS 由 RequestServer 的 Rust 侧完成，验证回调
+  （`Services/RequestServer/Rust/src/aia.rs` 的 `capture_presented_chain`）在
+  **握手成功或失败时**都把对端证书链 DER 存入 `certificate_store`；UI 通过
+  `RequestServerControl.ipc` 的 `get_certificate(host, port)` 查询；
+  UI 代码在 `UI/Qt/CertificateDialog.{h,cpp}`，图标在 `UI/Qt/Icon.cpp`
+  （`ChromeIcon::Lock`），接线在 `LocationEdit.cpp` / `Tab.cpp`。
+- **注意**：必须先访问过该站点（哪怕连接被拒），证书才会被捕获。
+- **下一阶段**：国密 TLCP 双证书支持（LibTLS/curl 层不支持 TLCP 握手，
+  需另行改造）；当前只展示标准 TLS 协商出来的 RSA/ECDSA 证书。
+
+### 上游原有的证书警告
+
+上游自带的证书相关 UI 只有 `about:certificate` 警告页
+（`Base/res/ladybird/about-pages/certificate.html`）：证书校验失败时出现，
+仅对自签名证书提供"信任此证书"选项（`Libraries/LibWebView/WebUI/CertificateUI.cpp`）。
+
+## 备注
+
+- 之前用 vcpkg 编好的依赖不依赖系统 Qt，重跑配置时会直接复用，不会浪费。
+- 以后每次构建都需要带 `CMAKE_PREFIX_PATH`，嫌麻烦可以写进 shell 配置或 `direnv`。
+- `qt6-base-dev` 等系统 Qt 包只是满足部分 configure 探测，真正链接用的是 6.10.3。
