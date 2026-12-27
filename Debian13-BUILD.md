@@ -153,10 +153,23 @@ TLS 已从 vcpkg 的 OpenSSL 3.6.5 整体切换为 **Tongsuo 8.5.0**（基于 Op
 - **后量子**：Tongsuo 基于 OpenSSL 3.5.4，TLS 1.3 默认组含
   X25519MLKEM768 等混合 PQC 密钥交换，与支持 PQC 的服务端自动协商；
   LibCrypto/Rust 的 ML-KEM/ML-DSA EVP 调用直接落到 Tongsuo 实现。
-- **国密 TLCP**：libssl 已带 NTLS（`enable-ntls`，可导出
-  `SSL_CTX_enable_ntls`/`BABASSL_*_ntls` 符号），但 curl 不会主动开启
-  NTLS，需要给 curl overlay port 打补丁才能完成 TLCP 双证书握手 ——
-  这是下一阶段的工作；在此之前国密站点只能走标准 TLS 兜底路径。
+- **国密 TLCP（已打通）**：curl overlay port 补丁
+  `tongsuo-ntls.patch` 对回环地址（127.0.0.1/localhost/::1，临时代替国密站点清单）
+  使用 `NTLS_client_method()` + `SSL_CTX_enable_ntls()` + `SSL_OP_NO_TICKET`
+  （GmSSL 不认 session_ticket 扩展，会断连），并跳过 curl 的 TLS 版本下限与
+  标准 cipher list（否则国密套件被清空）。已实测与 Ukey 的 GmSSL TLCP
+  双证书服务端（端口 61231）完成国密握手并渲染页面。
+- **TLCP 握手的三个坑**（都已解决）：
+  1. Tongsuo record 头保持 GB/T 的 0x0101（GmSSL 对 0x0301 回
+     protocol_version）；读路径双向兼容 0x0101/0x0301（子模块本地分支
+     `ladybird-tongsuo-8.5.0` 两个 commit）。
+  2. 客户端必须用 `NTLS_client_method()`，光 `enable_ntls` 会走普通状态机；
+     且设置了 TLS 版本下限后 NTLS 的 ssl_security 检查会直接失败。
+  3. Tongsuo 握手后会先发一条**零长度 AppData 记录**（RFC 合法），
+     服务端解析器必须忽略空记录 —— Ukey 的 `recvRequest` 已修
+     （alg-tool 仓库 StdTls.h，需自行提交）。
+- **国密/国际标签**：地址栏锁旁小字显示"国密"/"国际"（来自
+  `SSL_get_version()` 的真实协商协议），证书对话框也有"协议"行。
 - 切换后全量重编过 vcpkg 依赖（curl/qtbase 重链），标准 TLS 回归通过。
 
 ## 构建结果（2026-12-27）
