@@ -30,13 +30,17 @@ RawMessage::OutcomeInRust RawMessage::hand_to_rust(Function<void(FfiRawMessage)>
     struct Outcome : public OutcomeInRust {
         RawMessage& message;
     } outcome { {}, *this };
+    // GCC rejects a ternary mixing nullptr with a lambda; resolve to a function pointer first.
+    FfiThreadSafeMessagePoster (*make_reply_poster)(void*) = nullptr;
+    if (reply_poster())
+        make_reply_poster = [](void* outcome) { return static_cast<Outcome*>(outcome)->message.reply_poster()->to_ffi_with_one_reference(); };
     hand_over({
         .bytes_including_header = m_bytes.bytes(),
         .attachments = attachments,
         .outcome = &outcome,
         .respond = [](void* outcome, ReadonlyBytes bytes, ReadonlySpan<RawAttachment> attachments) { static_cast<Outcome*>(outcome)->response = make<MessageBuffer>(adopt_encoded_message(bytes, attachments)); },
         .did_misbehave = [](void* outcome, ReadonlyBytes what_the_peer_did) { static_cast<Outcome*>(outcome)->misbehavior = ByteString { what_the_peer_did }; },
-        .make_reply_poster = !reply_poster() ? nullptr : [](void* outcome) { return static_cast<Outcome*>(outcome)->message.reply_poster()->to_ffi_with_one_reference(); },
+        .make_reply_poster = make_reply_poster,
     });
     return { move(outcome.misbehavior), move(outcome.response) };
 }
