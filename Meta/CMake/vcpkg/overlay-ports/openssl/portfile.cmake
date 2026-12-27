@@ -9,9 +9,9 @@ endif()
 
 # Tongsuo is vendored in the repository, so there is nothing to download. The source tree is read from
 # LADYBIRD_SOURCE_DIR, which the process that drives vcpkg exports.
-set(SOURCE_PATH "$ENV{LADYBIRD_SOURCE_DIR}/Libraries/Tongsuo")
+set(SOURCE_PATH "$ENV{LADYBIRD_SOURCE_DIR}/Meta/CMake/vcpkg/Tongsuo")
 if(NOT EXISTS "${SOURCE_PATH}/Configure")
-    message(FATAL_ERROR "Tongsuo source not found at ${SOURCE_PATH}; vendor it into Libraries/Tongsuo first.")
+    message(FATAL_ERROR "Tongsuo source not found at ${SOURCE_PATH}; vendor it into Meta/CMake/vcpkg/Tongsuo first.")
 endif()
 
 vcpkg_list(SET CONFIGURE_OPTIONS

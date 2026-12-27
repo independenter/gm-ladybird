@@ -1,3 +1,4 @@
-[submodule "Libraries/Tongsuo"]
-	path = Libraries/Tongsuo
+[submodule "Tongsuo"]
+	path = Meta/CMake/vcpkg/Tongsuo
 	url = https://github.com/Tongsuo-Project/Tongsuo.git
+	name = Tongsuo
