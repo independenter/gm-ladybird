@@ -33,5 +33,6 @@
     "weak-ssl-ciphers": {
       "description": "Enable weak-ssl-ciphers"
     }
-  }
+  },
+  "port-version": 2
 }
