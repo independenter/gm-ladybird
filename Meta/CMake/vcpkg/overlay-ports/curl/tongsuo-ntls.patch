@@ -1,0 +1,91 @@
+diff --git a/lib/vtls/openssl.c b/lib/vtls/openssl.c
+index 9e024ad..8dafcd2 100644
+--- a/lib/vtls/openssl.c
++++ b/lib/vtls/openssl.c
+@@ -57,7 +57,22 @@
+ #endif
+ 
+ #include <openssl/rand.h>
++#include <openssl/opensslv.h>
+ #include <openssl/x509v3.h>
++
++#ifdef TONGSUO_VERSION_NUMBER
++/* NB: Tongsuo does NTLS (TLCP) with a dedicated SSL_METHOD. A context built
++   from TLS_client_method() plus SSL_CTX_enable_ntls() alone still walks the
++   generic TLS state machine, so for hosts that this heuristic picks, the
++   NTLS method is what must be handed to SSL_CTX_new(). Loopback hosts are
++   the stand-in for a real GM-site list until one exists. */
++static bool ossl_wants_ntls(const char *hostname)
++{
++  return hostname &&
++    (!strcmp(hostname, "localhost") || !strcmp(hostname, "127.0.0.1") ||
++     !strcmp(hostname, "::1"));
++}
++#endif
+ #ifndef OPENSSL_NO_DSA
+ #include <openssl/dsa.h>
+ #endif
+@@ -3757,6 +3772,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+     return result;
+   DEBUGASSERT(req_method);
+ 
++#ifdef TONGSUO_VERSION_NUMBER
++  bool ossl_use_ntls = ossl_wants_ntls(peer->peer->hostname);
++  if(ossl_use_ntls)
++    req_method = NTLS_client_method();
++#endif
++
+   DEBUGASSERT(!octx->ssl_ctx);
+   octx->ssl_ctx =
+ #ifdef OPENSSL_HAS_PROVIDERS
+@@ -3771,6 +3792,17 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+     return CURLE_OUT_OF_MEMORY;
+   }
+ 
++#ifdef TONGSUO_VERSION_NUMBER
++  if(ossl_use_ntls) {
++    /* The dispatcher of the NTLS state machine only runs it when this is set,
++       even with the NTLS method. */
++    SSL_CTX_enable_ntls(octx->ssl_ctx);
++    /* GmSSL's TLCP server closes the connection on extensions it does not
++       know, and the session ticket is one of them. */
++    SSL_CTX_set_options(octx->ssl_ctx, SSL_OP_NO_TICKET);
++  }
++#endif
++
+   if(cb_setup) {
+     result = cb_setup(cf, data, cb_user_data);
+     if(result)
+@@ -3848,6 +3880,11 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+     ctx_options |= SSL_OP_NO_SSLv2;
+     ctx_options |= SSL_OP_NO_SSLv3;
+ 
++#ifdef TONGSUO_VERSION_NUMBER
++    if(ossl_use_ntls)
++      break; /* the NTLS method carries its own version; a TLS floor makes
++                its ssl_security() check fail before the ClientHello */
++#endif
+     result = ossl_set_ssl_version_min_max(cf, octx->ssl_ctx, ssl_version_min);
+     if(result)
+       return result;
+@@ -3884,6 +3921,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+   ciphers = conn_config->cipher_list;
+   if(!ciphers && (peer->transport != TRNSPRT_QUIC))
+     ciphers = NULL;
++#ifdef TONGSUO_VERSION_NUMBER
++  /* NB: An NTLS context carries the TLCP cipher suites; replacing its list with the
++     standard TLS names would drop them all, so keep the NTLS defaults instead. */
++  if(ossl_use_ntls)
++    ciphers = NULL;
++#endif
+   if(ciphers && (ssl_version_min < CURL_SSLVERSION_TLSv1_3)) {
+     if(!SSL_CTX_set_cipher_list(octx->ssl_ctx, ciphers)) {
+       failf(data, "failed setting cipher list: %s", ciphers);
+@@ -3893,6 +3936,7 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+   }
+ 
+ #ifdef HAVE_SSL_CTX_SET_CIPHERSUITES
++  if(!ossl_use_ntls)
+   {
+     const char *ciphers13 = conn_config->cipher_list13;
+     if(ciphers13 &&
