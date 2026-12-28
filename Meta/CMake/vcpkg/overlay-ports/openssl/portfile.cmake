@@ -7,11 +7,28 @@ if(VCPKG_TARGET_IS_EMSCRIPTEN)
     vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
 endif()
 
-# Tongsuo is vendored in the repository, so there is nothing to download. The source tree is read from
-# LADYBIRD_SOURCE_DIR, which the process that drives vcpkg exports.
-set(SOURCE_PATH "$ENV{LADYBIRD_SOURCE_DIR}/Meta/CMake/vcpkg/Tongsuo")
+# Tongsuo is vendored as the submodule next to this port's overlay tree (Meta/CMake/vcpkg/Tongsuo).
+# Build from a clean copy under buildtrees so the submodule working tree stays pristine and the NTLS
+# patches below apply on every port build, on any host. (Copying instead of pointing SOURCE_PATH at
+# the submodule also avoids $ENV{LADYBIRD_SOURCE_DIR}, which does not survive into vcpkg's port build
+# workers on Windows.)
+cmake_path(SET TONGSUO_SOURCE_DIR NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../../Tongsuo")
+if(NOT EXISTS "${TONGSUO_SOURCE_DIR}/Configure")
+    message(FATAL_ERROR "Tongsuo source not found at ${TONGSUO_SOURCE_DIR}; vendor it into Meta/CMake/vcpkg/Tongsuo first.")
+endif()
+
+set(SOURCE_PATH "${CURRENT_BUILDTREES_DIR}/src/tongsuo")
 if(NOT EXISTS "${SOURCE_PATH}/Configure")
-    message(FATAL_ERROR "Tongsuo source not found at ${SOURCE_PATH}; vendor it into Meta/CMake/vcpkg/Tongsuo first.")
+    file(REMOVE_RECURSE "${SOURCE_PATH}")
+    file(COPY "${TONGSUO_SOURCE_DIR}/" DESTINATION "${SOURCE_PATH}")
+    file(REMOVE_RECURSE "${SOURCE_PATH}/.git")
+    vcpkg_apply_patches(
+        SOURCE_PATH "${SOURCE_PATH}"
+        PATCHES
+            0001-Record-Send-and-accept-0x0301-record-version-for-NTL.patch
+            0002-Record-Keep-0x0101-in-the-NTLS-record-header.patch
+            0003-Ignore-the-vcpkg-configure-wrapper-directory.patch
+    )
 endif()
 
 vcpkg_list(SET CONFIGURE_OPTIONS
