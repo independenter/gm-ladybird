@@ -1,0 +1,24 @@
+From 8acac9cdc38aae3d53dcf6f408617da720c60ff4 Mon Sep 17 00:00:00 2001
+From: donghui <donghui@local>
+Date: Sun, 27 Dec 2026 22:28:37 +0800
+Subject: [PATCH 3/3] Ignore the vcpkg configure wrapper directory
+
+The openssl overlay port copies its configure script into vcpkg/ in the
+source tree, which shows up untracked after every build.
+---
+ .gitignore | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/.gitignore b/.gitignore
+index 6672bf6df..6ce3e3308 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -245,3 +245,5 @@ doc-nits
+ 
+ # Mac .dSYM files
+ *.dSYM
++# The openssl overlay port copies its configure wrapper here at build time.
++/vcpkg/
+-- 
+2.47.3
+
