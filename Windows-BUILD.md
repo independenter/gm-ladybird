@@ -104,9 +104,12 @@ Error)` panic，炸在 Rust FFI crate 的编译）。
 3. cargo 包装器 `D:\Tools\cargofix\cargo.exe`（CMakeCache 的 RUST_CARGO 指向它）
    兜底拦截 `cargo metadata` 清洗 stdout；rustc/cargo 路径改动后要清
    `Build/release/CMakeCache.txt` 里缓存的 RUST_RUSTC / RUST_CARGO 行。
+4. 构建循环重试 `D:\Tools\_setup\ladybird-build-loop.bat`（最多 25 轮，只编失败目标）。
 
 期间试过 cargo / rustc 两级包装器拦截都拦不全：垃圾行不走 rustc/cargo 的
-管道，而是外部钩子直接写进程 stdout 句柄。
+管道，而是外部钩子直接写进程 stdout 句柄。最终实测配置：**RUST_CARGO=包装器
+cargo，RUST_RUSTC=签名真 rustc**——未签名的新包装器 exe 反而更容易触发钩子
+污染 cargo 的探测捕获。本机最终全量构建成功，ladybird.exe 正常启动。
 
 ## 踩坑记录
 
