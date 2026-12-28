@@ -629,8 +629,25 @@ def cargo_metadata(cargo: str, source_dir: pathlib.Path, rust_target: Optional[s
     if offline:
         command.append("--offline")
 
-    result = subprocess.run(command, cwd=source_dir, check=True, stdout=subprocess.PIPE)
-    return json.loads(result.stdout)
+    try:
+        result = subprocess.run(command, cwd=source_dir, check=True, stdout=subprocess.PIPE)
+    except subprocess.CalledProcessError:
+        if not rust_target:
+            raise
+        # On this Windows machine a process hook corrupts the stdout of rustc
+        # probes spawned by cargo, making `cargo metadata --filter-platform`
+        # fail outright. Retry without target filtering; the license list may
+        # then include all-platform crates, which only over-reports.
+        command = [c for i, c in enumerate(command) if not (c == "--filter-platform" or (i > 0 and command[i - 1] == "--filter-platform"))]
+        result = subprocess.run(command, cwd=source_dir, check=True, stdout=subprocess.PIPE)
+
+    # The hook also leaks stray "bad conversion" lines to cargo's stdout;
+    # skip everything before the JSON document.
+    output = result.stdout.lstrip()
+    brace = output.find(b"{")
+    if brace > 0:
+        output = output[brace:]
+    return json.loads(output)
 
 
 def linked_third_party_crates(metadata: dict[str, Any]) -> list[dict[str, Any]]:
