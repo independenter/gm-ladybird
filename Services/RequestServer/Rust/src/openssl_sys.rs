@@ -234,6 +234,7 @@ unsafe extern "C" {
     pub fn SSL_get_ex_data_X509_STORE_CTX_idx() -> c_int;
     /// "NTLSv1.1" for a TLCP/NTLS connection, "TLSv1.2" etc. otherwise.
     pub fn SSL_get_version(ssl: *const SSL) -> *const c_char;
+    pub fn SSL_get_current_cipher(ssl: *const SSL) -> *const SSL_CIPHER;
     /// The short name of an object, such as "sha256WithRSAEncryption", or null for an unknown NID.
     pub fn OBJ_nid2sn(nid: c_int) -> *const c_char;
     /// Breaks a time into the fields of a `struct tm`, in UTC. Returns 1 on success.

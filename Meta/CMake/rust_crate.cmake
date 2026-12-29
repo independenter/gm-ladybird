@@ -2,6 +2,38 @@ set_property(GLOBAL PROPERTY JOB_POOLS "${JOB_POOLS};cargo=1")
 
 include(rust_toolchain)
 
+# Cargo and Ninja cannot see changes to the external libraries that Rust crates
+# link (e.g. when a vcpkg port like curl is rebuilt with new patches), so a
+# relink would otherwise be missed. Track the installed libraries' timestamps
+# in a stamp file and make every cargo rule depend on it; only rewrite the
+# stamp when its content changes so an unchanged dependency tree does not
+# trigger a rebuild on every configure.
+set(LADYBIRD_RUST_VCPKG_LIBS_STAMP "${CMAKE_BINARY_DIR}/rust_vcpkg_libs.stamp")
+if(NOT "${VCPKG_INSTALLED_DIR}" STREQUAL "" AND NOT "${VCPKG_TARGET_TRIPLET}" STREQUAL "")
+    set(_rust_vcpkg_lib_stamp_content "")
+    file(GLOB _rust_vcpkg_lib_files
+        "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib/*"
+        "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*")
+    foreach(_lib IN LISTS _rust_vcpkg_lib_files)
+        if(NOT IS_DIRECTORY "${_lib}")
+            file(TIMESTAMP "${_lib}" _ts)
+            file(SIZE "${_lib}" _size)
+            string(APPEND _rust_vcpkg_lib_stamp_content "${_lib}|${_ts}|${_size}
+")
+        endif()
+    endforeach()
+    set(_old_stamp_content "")
+    if(EXISTS "${LADYBIRD_RUST_VCPKG_LIBS_STAMP}")
+        file(READ "${LADYBIRD_RUST_VCPKG_LIBS_STAMP}" _old_stamp_content)
+    endif()
+    if(NOT _rust_vcpkg_lib_stamp_content STREQUAL _old_stamp_content)
+        file(WRITE "${LADYBIRD_RUST_VCPKG_LIBS_STAMP}" "${_rust_vcpkg_lib_stamp_content}")
+    endif()
+    unset(_rust_vcpkg_lib_files)
+    unset(_rust_vcpkg_lib_stamp_content)
+    unset(_old_stamp_content)
+endif()
+
 if (NOT WIN32)
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _rust_crate_add_tests)
 endif()
@@ -247,6 +279,7 @@ function(_rust_crate_build_command)
                 ${cargo_feature_flags}
                 ${cargo_common_flags}
         DEPENDS "${manifest_path}"
+            ${LADYBIRD_RUST_VCPKG_LIBS_STAMP}
             "${workspace_dir}/Cargo.lock" "${workspace_dir}/Cargo.toml"
             "${RUST_RUSTC}" "${CMAKE_SOURCE_DIR}/rust-toolchain.toml"
             ${RUST_COMPILER_CACHE_SERVER}
@@ -524,6 +557,7 @@ function(build_rust_binary)
                     ${cargo_common_flags}
                     ${import_library_flags}
             DEPENDS "${manifest_path}"
+            ${LADYBIRD_RUST_VCPKG_LIBS_STAMP}
                 "${workspace_dir}/Cargo.lock" "${workspace_dir}/Cargo.toml"
                 "${RUST_RUSTC}" "${CMAKE_SOURCE_DIR}/rust-toolchain.toml"
                 ${RUST_COMPILER_CACHE_SERVER}

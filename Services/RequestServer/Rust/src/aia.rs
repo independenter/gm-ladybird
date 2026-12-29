@@ -307,7 +307,21 @@ fn ssl_version_is_ntls(ssl: *mut SSL) -> bool {
         return false;
     }
     // SAFETY: The version ends with a NUL.
-    unsafe { CStr::from_ptr(version) }.to_bytes() == b"NTLSv1.1"
+    if unsafe { CStr::from_ptr(version) }.to_bytes() != b"NTLSv1.1" {
+        return false;
+    }
+
+    // An NTLS context that degraded to an ordinary TLS handshake (a non-GM server answering the NTLS
+    // ClientHello) still reports NTLSv1.1 here, so also require a national cipher suite, whose name
+    // carries the SM algorithms (e.g. "ECDHE-SM2-SM4-CBC-SM3").
+    // SAFETY: The SSL is alive during the verification callback; a connected SSL has a cipher.
+    let cipher = unsafe { SSL_get_current_cipher(ssl) };
+    if cipher.is_null() {
+        return false;
+    }
+    // SAFETY: The name ends with a NUL.
+    let name = unsafe { CStr::from_ptr(SSL_CIPHER_get_name(cipher)) }.to_bytes();
+    name.windows(2).any(|pair| pair == b"SM")
 }
 
 /// Remembers the chain that the site presented, whether it verified or not, for the certificate viewer of the UI
