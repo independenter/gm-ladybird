@@ -1,8 +1,8 @@
 diff --git a/lib/vtls/openssl.c b/lib/vtls/openssl.c
-index 9e024ad..35c0aed 100644
+index 9e024ad..8dafcd2 100644
 --- a/lib/vtls/openssl.c
 +++ b/lib/vtls/openssl.c
-@@ -57,7 +57,22 @@
+@@ -57,7 +57,50 @@
  #endif
  
  #include <openssl/rand.h>
@@ -12,14 +12,42 @@ index 9e024ad..35c0aed 100644
 +#ifdef TONGSUO_VERSION_NUMBER
 +/* NB: Tongsuo does NTLS (TLCP) with a dedicated SSL_METHOD. A context built
 +   from TLS_client_method() plus SSL_CTX_enable_ntls() alone still walks the
-+   generic TLS state machine, so the NTLS method is what must be handed to
-+   SSL_CTX_new(). It is used for every https connection: dual-cert GM servers
-+   negotiate TLCP, while ordinary servers answer the NTLS ClientHello with a
-+   standard TLS handshake, so both national and international sites work. */
++   generic TLS state machine, so for hosts that this heuristic picks, the
++   NTLS method is what must be handed to SSL_CTX_new(). Loopback hosts always
++   get NTLS; additional GM sites are listed in LADYBIRD_NTLS_HOSTS as a
++   comma-separated set of hostnames or IP literals, read once. */
 +static bool ossl_wants_ntls(const char *hostname)
 +{
-+    (void)hostname;
++  if(!hostname)
++    return false;
++  if(!strcmp(hostname, "localhost") || !strcmp(hostname, "127.0.0.1") ||
++     !strcmp(hostname, "::1"))
 +    return true;
++
++  static bool cached;
++  static bool listed;
++  if(!cached) {
++    cached = true;
++    const char *env = getenv("LADYBIRD_NTLS_HOSTS");
++    if(env && *env) {
++      size_t n = strlen(hostname);
++      const char *p = env;
++      while(*p) {
++        const char *e = strchr(p, ',');
++        size_t len = e ? (size_t)(e - p) : strlen(p);
++        while(len && (p[0] == ' ' || p[0] == '	')) { ++p; --len; }
++        while(len && (p[len - 1] == ' ' || p[len - 1] == '	')) --len;
++        if(len == n && !strncmp(p, hostname, n)) {
++          listed = true;
++          break;
++        }
++        if(!e)
++          break;
++        p = e + 1;
++      }
++    }
++  }
++  return listed;
 +}
 +#endif
  #ifndef OPENSSL_NO_DSA
