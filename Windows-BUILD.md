@@ -50,6 +50,11 @@ py Meta\ladybird.py build
 
 Windows 上不需要 `CMAKE_PREFIX_PATH`，Qt 由 vcpkg 编。
 
+国密站点清单：curl 的 NTLS（TLCP）启发式默认只对 `localhost / 127.0.0.1 / ::1`
+启用；其余国密站点通过环境变量 `LADYBIRD_NTLS_HOSTS` 配置（逗号分隔的主机名
+或 IP，如 `10.50.91.234,gm.example.com`）。日常运行建议 `setx` 写入用户环境，
+否则只有从设置了该变量的终端启动的浏览器生效。
+
 运行（`run` 会给浏览器挂控制台，否则日志看不到）：
 
 ```bat
