@@ -13,6 +13,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/ChromeStyle.h>
+#include <UI/Qt/Lang.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Menu.h>
@@ -156,7 +157,7 @@ void Bookmarks::add_show_bookmarks_bar_menu(QMenu& parent)
 
 QMenu& Bookmarks::create_menu(QWidget& parent)
 {
-    auto* menu = ChromeStyle::create_width_limited_menu("&Bookmarks", parent);
+    auto* menu = ChromeStyle::create_width_limited_menu(LadybirdLang::tr("书签", "&Bookmarks"), parent);
     menu->addAction(m_manage_bookmarks_action);
     add_show_bookmarks_bar_menu(*menu);
     menu->addSeparator();

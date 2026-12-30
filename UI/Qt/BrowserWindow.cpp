@@ -32,6 +32,7 @@
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
+#include <UI/Qt/Lang.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/Motion.h>
 #include <UI/Qt/Popover.h>
@@ -705,7 +706,7 @@ void BrowserWindow::initialize_ladybird_menu()
     m_ladybird_menu->addAction(application.new_private_window_action());
     m_ladybird_menu->addAction(application.reopen_recently_closed_tab_action());
     if (m_is_private == WebView::IsPrivate::Yes) {
-        auto* restart_private_session_action = m_ladybird_menu->addAction("Start a Fresh Private Session…");
+        auto* restart_private_session_action = m_ladybird_menu->addAction(LadybirdLang::tr("开启全新的无痕会话…", "Start a Fresh Private Session…"));
         QObject::connect(restart_private_session_action, &QAction::triggered, this, [this] {
             if (m_current_tab)
                 m_current_tab->show_private_session_popover();
@@ -715,7 +716,7 @@ void BrowserWindow::initialize_ladybird_menu()
 
     m_ladybird_menu->addMenu(application.history_menu());
     m_ladybird_menu->addMenu(application.bookmarks_menu());
-    auto* downloads_action = add_menu_action(*m_ladybird_menu, "Downloads"sv, [this] {
+    auto* downloads_action = add_menu_action(*m_ladybird_menu, LadybirdLang::tr("下载", "Downloads"), [this] {
         toolbar().show_downloads_popover();
     });
     set_shortcut_hint(*downloads_action, *application.open_downloads_action());

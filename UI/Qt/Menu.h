@@ -30,7 +30,9 @@ class PlaybackSpeedRowWidget;
 class WebContentView;
 
 QAction* create_action(QObject& parent, StringView text, Function<void()> = {});
+QAction* create_action(QObject& parent, QString const& text, Function<void()> = {});
 QAction* add_menu_action(QMenu&, StringView text, Function<void()> = {});
+QAction* add_menu_action(QMenu&, QString const& text, Function<void()> = {});
 QAction* add_checkable_menu_action(QMenu&, StringView text, Function<void(bool)>, QActionGroup* = nullptr);
 void set_shortcut_hint(QAction&, QAction const& shortcut_owner);
 

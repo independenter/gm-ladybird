@@ -9,6 +9,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Icon.h>
+#include <UI/Qt/Lang.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Theme.h>
@@ -47,6 +48,25 @@ QAction* create_action(QObject& parent, StringView text, Function<void()> callba
             callback();
         });
     }
+    return action;
+}
+
+QAction* create_action(QObject& parent, QString const& text, Function<void()> callback)
+{
+    auto* action = new QAction(text, &parent);
+    action->setShortcutVisibleInContextMenu(true);
+    if (callback) {
+        QObject::connect(action, &QAction::triggered, action, [callback = move(callback)] {
+            callback();
+        });
+    }
+    return action;
+}
+
+QAction* add_menu_action(QMenu& menu, QString const& text, Function<void()> callback)
+{
+    auto* action = create_action(menu, text, move(callback));
+    menu.addAction(action);
     return action;
 }
 
@@ -362,7 +382,7 @@ MenuZoomRow::MenuZoomRow(QMenu& menu, QAction& zoom_out, QAction& reset_zoom, QA
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(10, 3, 10, 3);
     layout->setSpacing(2);
-    layout->addWidget(new QLabel("Zoom", row), 1);
+    layout->addWidget(new QLabel(LadybirdLang::is_chinese() ? QStringLiteral("缩放") : QStringLiteral("Zoom"), row), 1);
 
     auto add_button = [&](char const* object_name, QString const& tooltip, QAction& action) {
         auto* button = new QPushButton(row);
