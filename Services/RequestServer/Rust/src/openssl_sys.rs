@@ -277,6 +277,9 @@ unsafe extern "C" {
     pub fn CRYPTO_free(memory: *mut c_void, file: *const c_char, line: c_int);
     pub fn X509_get0_notBefore(certificate: *const X509) -> *const ASN1_TIME;
     pub fn X509_get0_notAfter(certificate: *const X509) -> *const ASN1_TIME;
+    // Set by the curl NTLS patch on TLCP contexts (see the SSL_CTX_enable_ntls site in
+    // tongsuo-ntls.patch): TLS1.3-only settings must be skipped there.
+    pub fn SSL_CTX_get_ex_data(ctx: *const SSL_CTX, idx: c_int) -> *mut c_void;
 }
 
 // Used only by the macOS system trust support.

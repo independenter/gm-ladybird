@@ -1,0 +1,217 @@
+diff --git a/.gitignore b/.gitignore
+index 6672bf6df..6ce3e3308 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -245,3 +245,5 @@ doc-nits
+ 
+ # Mac .dSYM files
+ *.dSYM
++# The openssl overlay port copies its configure wrapper here at build time.
++/vcpkg/
+diff --git a/ssl/record/methods/tls_common.c b/ssl/record/methods/tls_common.c
+index ceb3972a1..d262bd259 100644
+--- a/ssl/record/methods/tls_common.c
++++ b/ssl/record/methods/tls_common.c
+@@ -995,7 +995,10 @@ int tls_default_validate_record_header(OSSL_RECORD_LAYER *rl, TLS_RL_RECORD *rec
+ {
+     size_t len = SSL3_RT_MAX_ENCRYPTED_LENGTH;
+ 
+-    if (rec->rec_version != rl->version) {
++    /* NB: GB/T 38636 implementations such as GmSSL put 0x0301 in the record header of a TLCP
++       record, carrying 0x0101 only in the ClientHello version field, so accept their version. */
++    if (rec->rec_version != rl->version
++        && !(rl->version == NTLS1_1_VERSION && rec->rec_version == TLS1_VERSION)) {
+         RLAYERfatal(rl, SSL_AD_PROTOCOL_VERSION, SSL_R_WRONG_VERSION_NUMBER);
+         return 0;
+     }
+diff --git a/ssl/record/rec_layer_s3.c b/ssl/record/rec_layer_s3.c
+index e64fe0ecc..9c37bc9ed 100644
+--- a/ssl/record/rec_layer_s3.c
++++ b/ssl/record/rec_layer_s3.c
+@@ -396,6 +396,8 @@ int ssl3_write_bytes(SSL *ssl, uint8_t type, const void *buf_, size_t len,
+      * and record version number > TLS 1.0
+      */
+     recversion = (s->version == TLS1_3_VERSION) ? TLS1_2_VERSION : s->version;
++    /* NB: GmSSL's TLCP server requires the NTLS record header to carry 0x0101, as GB/T 38636
++       specifies; with 0x0301 it answers protocol_version. Keep the GB/T version here. */
+     if (SSL_get_state(ssl) == TLS_ST_CW_CLNT_HELLO
+             && !s->renegotiate
+             && TLS1_get_version(ssl) > TLS1_VERSION
+diff --git a/ssl/statem_ntls/ntls_statem_clnt.c b/ssl/statem_ntls/ntls_statem_clnt.c
+index caa862eb9..d5fccfcfd 100644
+--- a/ssl/statem_ntls/ntls_statem_clnt.c
++++ b/ssl/statem_ntls/ntls_statem_clnt.c
+@@ -2141,9 +2141,19 @@ WORK_STATE tls_prepare_client_certificate_ntls(SSL_CONNECTION *s, WORK_STATE wst
+ 
+ int tls_construct_client_certificate_ntls(SSL_CONNECTION *s, WPACKET *pkt)
+ {
++    /*
++     * GB/T 38636: ECC(非 SM2DHE)套件的客户端 Certificate 消息只含签名证书和
++     * CA 链 —— 加密证书仅在 SM2DHE(ECDHE) 套件的客户端认证中出示。GmSSL 服务端
++     * 按 [实体证书, CA...] 的模型校验客户端链, 链里出现加密证书会报
++     * bad_certificate (x509_certs_verify 把链中后续证书一律当 CA 校验)。
++     */
++    CERT_PKEY *enc_pk = (s->s3.tmp.cert_req == 2) ? NULL : s->s3.tmp.enc_cert;
++    if (enc_pk != NULL && s->s3.tmp.new_cipher != NULL
++        && (s->s3.tmp.new_cipher->algorithm_mkey & SSL_kSM2DHE) == 0)
++        enc_pk = NULL;
+     if (!ssl3_output_cert_chain_ntls(s, pkt,
+             (s->s3.tmp.cert_req == 2) ? NULL : s->s3.tmp.sign_cert,
+-            (s->s3.tmp.cert_req == 2) ? NULL : s->s3.tmp.enc_cert)) {
++            enc_pk)) {
+         /* SSLfatal_ntls() already called */
+         return 0;
+     }
+diff --git a/ssl/statem_ntls/ntls_statem_lib.c b/ssl/statem_ntls/ntls_statem_lib.c
+index 43617ebc7..086893e5f 100644
+--- a/ssl/statem_ntls/ntls_statem_lib.c
++++ b/ssl/statem_ntls/ntls_statem_lib.c
+@@ -11,6 +11,9 @@
+ #include <limits.h>
+ #include <string.h>
+ #include <stdio.h>
++#if !defined(OPENSSL_SYS_WINDOWS) && !defined(OPENSSL_NO_DSO)
++# include <dlfcn.h>
++#endif
+ #include <openssl/core_names.h>
+ #include "internal/ssl_unwrap.h"
+ #include "ntls_ssl_local.h"
+@@ -231,12 +234,12 @@ int tls_construct_cert_verify_ntls(SSL_CONNECTION *s, WPACKET *pkt)
+         goto err;
+     }
+ 
+-    if (!EVP_DigestInit_ex(mctx2, md, NULL)
+-            || !EVP_DigestUpdate(mctx2, hdata, hdatalen)
+-            || !EVP_DigestFinal(mctx2, out, (unsigned int *)&outlen_tmp)) {
+-        SSLfatal_ntls(s, SSL_AD_INTERNAL_ERROR, ERR_R_EVP_LIB);
+-        goto err;
+-    }
++    /*
++     * GB/T 38636 / GmSSL 口径: CertificateVerify 的被签内容是握手消息原始字节,
++     * SM2 签名内部再做 e = SM3(Z||M)。此前先 SM3(transcript) 再把摘要当消息,
++     * 相当于 e = SM3(Z||SM3(transcript)), 与 GmSSL 服务端的验签口径不一致,
++     * 客户端证书校验会失败。
++     */
+     /*
+      * In MIPS64 cross-compile option where sizeof(size_t) = 8 and
+      * sizeof(unsigned int) = 4, the conversion with "(unsigned int *)outlen"
+@@ -248,6 +251,47 @@ int tls_construct_cert_verify_ntls(SSL_CONNECTION *s, WPACKET *pkt)
+      */
+     outlen = outlen_tmp;
+ 
++    /*
++     * Ladybird SKF 桥接: 私钥在 Ukey 内不出 token, EVP_PKEY 只带占位私钥。
++     * OpenSSL 3.x 的 EVP_DigestSignInit_ex 会把 legacy EC 私钥导入默认 provider,
++     * EC_KEY_METHOD 签名钩子被绕过 (占位私钥签出无效签名)。桥接库在进程内时
++     * (dlsym 可见 skfbridge_sign_transcript), 绕过 EVP 直调 SKF 完成签名,
++     * 摘要口径 (e = SM3(Z||transcript)) 由桥接侧保证, 与 GmSSL 一致。
++     */
++    {
++        typedef int (*skf_sign_transcript_t)(unsigned char const*, size_t,
++                                             unsigned char *, unsigned int *);
++        skf_sign_transcript_t skf_sign_transcript =
++            (skf_sign_transcript_t)dlsym(RTLD_DEFAULT, "skfbridge_sign_transcript");
++        if (skf_sign_transcript != NULL
++            && EVP_PKEY_base_id(pkey) == EVP_PKEY_EC) {
++            unsigned char *skf_sig = (unsigned char *)OPENSSL_malloc(80);
++            unsigned int skf_siglen = 0;
++            if (skf_sig == NULL
++                || skf_sign_transcript((unsigned char const *)hdata, hdatalen,
++                                       skf_sig, &skf_siglen) != 1) {
++                OPENSSL_free(skf_sig);
++                SSLfatal_ntls(s, SSL_AD_INTERNAL_ERROR, ERR_R_EVP_LIB);
++                goto err;
++            }
++            sig = skf_sig;
++            siglen = skf_siglen;
++            if (!WPACKET_sub_memcpy_u16(pkt, sig, siglen)) {
++                SSLfatal_ntls(s, SSL_AD_INTERNAL_ERROR, ERR_R_INTERNAL_ERROR);
++                goto err;
++            }
++            /* Digest cached records and discard handshake buffer */
++            if (!ssl3_digest_cached_records(s, 0)) {
++                /* SSLfatal_ntls() already called */
++                goto err;
++            }
++            OPENSSL_free(sig);
++            EVP_MD_CTX_free(mctx);
++            EVP_MD_CTX_free(mctx2);
++            return 1;
++        }
++    }
++
+     if (EVP_DigestSignInit_ex(mctx, &pctx,
+                               md == NULL ? NULL : EVP_MD_get0_name(md),
+                               sctx->libctx, sctx->propq, pkey,
+@@ -264,13 +308,13 @@ int tls_construct_cert_verify_ntls(SSL_CONNECTION *s, WPACKET *pkt)
+         }
+     }
+ 
+-    if (EVP_DigestSign(mctx, NULL, &siglen, out, outlen) <= 0) {
++    if (EVP_DigestSign(mctx, NULL, &siglen, hdata, hdatalen) <= 0) {
+         SSLfatal_ntls(s, SSL_AD_INTERNAL_ERROR, ERR_R_EVP_LIB);
+         goto err;
+     }
+     sig = OPENSSL_malloc(siglen);
+     if (sig == NULL
+-            || EVP_DigestSign(mctx, sig, &siglen, out, outlen) <= 0) {
++            || EVP_DigestSign(mctx, sig, &siglen, hdata, hdatalen) <= 0) {
+         SSLfatal_ntls(s, SSL_AD_INTERNAL_ERROR, ERR_R_EVP_LIB);
+         goto err;
+     }
+@@ -417,7 +461,8 @@ MSG_PROCESS_RETURN tls_process_cert_verify_ntls(SSL_CONNECTION *s, PACKET *pkt)
+     }
+ 
+ 
+-    j = EVP_DigestVerify(mctx, data, len, out, outlen);
++    /* 与客户端构造口径一致: 直接验证握手消息原始字节 (见 tls_construct_cert_verify_ntls)。 */
++    j = EVP_DigestVerify(mctx, data, len, hdata, hdatalen);
+     if (j <= 0) {
+         SSLfatal_ntls(s, SSL_AD_DECRYPT_ERROR, SSL_R_BAD_SIGNATURE);
+         goto err;
+@@ -661,13 +706,18 @@ static int ssl_add_cert_chain_ntls(SSL_CONNECTION *s, WPACKET *pkt,
+     X509_STORE *chain_store;
+     SSL_CTX *sctx = SSL_CONNECTION_GET_CTX(s);
+ 
+-    if (a_cpk == NULL || a_cpk->x509 == NULL
+-        || k_cpk == NULL || k_cpk->x509 == NULL)
++    if (a_cpk == NULL || a_cpk->x509 == NULL)
++        return 1;
++    /*
++     * TLCP 服务端必须同时出示签名与加密证书; 客户端在 ECC(非 SM2DHE)套件的
++     * 客户端认证里只发签名证书 (GB/T 38636), 加密证书按需携带。
++     */
++    if (s->server && (k_cpk == NULL || k_cpk->x509 == NULL))
+         return 1;
+ 
+     if (a_cpk->chain != NULL)
+         extra_certs = a_cpk->chain;
+-    else if (k_cpk->chain != NULL)
++    else if (k_cpk != NULL && k_cpk->chain != NULL)
+         extra_certs = k_cpk->chain;
+     else
+         extra_certs = sctx->extra_certs;
+@@ -724,8 +774,9 @@ static int ssl_add_cert_chain_ntls(SSL_CONNECTION *s, WPACKET *pkt,
+             return 0;
+         }
+ 
+-        /* add encryption certificate */
+-        if (!ssl_add_cert_to_wpacket_ntls(s, pkt, k_cpk->x509)) {
++        /* add encryption certificate (client ECC suites may omit it) */
++        if (k_cpk != NULL && k_cpk->x509 != NULL
++            && !ssl_add_cert_to_wpacket_ntls(s, pkt, k_cpk->x509)) {
+             /* SSLfatal_ntls() already called */
+             X509_STORE_CTX_free(xs_ctx);
+             return 0;
+@@ -754,8 +805,9 @@ static int ssl_add_cert_chain_ntls(SSL_CONNECTION *s, WPACKET *pkt,
+             return 0;
+         }
+ 
+-        /* add encryption certificate */
+-        if (!ssl_add_cert_to_wpacket_ntls(s, pkt, k_cpk->x509)) {
++        /* add encryption certificate (client ECC suites may omit it) */
++        if (k_cpk != NULL && k_cpk->x509 != NULL
++            && !ssl_add_cert_to_wpacket_ntls(s, pkt, k_cpk->x509)) {
+             /* SSLfatal_ntls() already called */
+             return 0;
+         }

@@ -86,6 +86,16 @@ fn enabled_cipher_suites() -> &'static CipherSuiteLists {
 
 /// Reads what the handshakes need from the system. OpenSSL reads its configuration for this, which the sandbox may not
 /// allow later, so this has to be called before the sandbox is applied.
+/// 沙箱前预加载 SKF 桥接库与 SKF 库（沙箱禁止运行时的可执行映射，见 skf_bridge::preload）。
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn skf_preload()
+{
+    skf_bridge::preload();
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub fn skf_preload() {}
+
 pub fn initialize(uses_custom_root_certificates: bool) {
     USES_CUSTOM_ROOT_CERTIFICATES.store(uses_custom_root_certificates, Ordering::Relaxed);
     let _ = enabled_cipher_suites();
@@ -418,9 +428,25 @@ unsafe extern "C" fn configure_ssl_context(
         // Offer only modern key exchange groups, with key shares for the two X25519 based groups. Some CDNs reject
         // requests that have a browser User-Agent and the TLS fingerprint of a default OpenSSL client. OpenSSL older
         // than 3.5 does not understand this syntax. It rejects the list and keeps its default groups.
-        if SSL_CTX_set1_groups_list(ssl_context, c"*X25519MLKEM768:*X25519:P-256:P-384".as_ptr()) != 1 {
+        // NTLS (TLCP) contexts are exempt: SSL_CTX_set1_groups_list kills the NTLS handshake before
+        // the ClientHello (the curl patch marks those contexts via app_data). The NTLS patch exists
+        // on Linux only, so other platforms have no marked contexts and always set the list.
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let skip_groups_for_ntls = !SSL_CTX_get_ex_data(ssl_context.cast(), 0).is_null();
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        let skip_groups_for_ntls = false;
+        if !skip_groups_for_ntls
+            && SSL_CTX_set1_groups_list(ssl_context, c"*X25519MLKEM768:*X25519:P-256:P-384".as_ptr()) != 1
+        {
             ERR_clear_error();
         }
+    }
+
+    // 双向认证: 服务端请求客户端证书时, 出示 SKF(GM/T 0016) 容器里的国密证书,
+    // CertificateVerify 的签名通过桥接回调在 SKF 库内完成 (私钥不出 token)。
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    if skf_bridge_mod::enabled() {
+        skf_bridge_mod::attach(ssl_context);
     }
 
     #[cfg(target_os = "macos")]
@@ -448,3 +474,188 @@ unsafe extern "C" fn configure_ssl_context(
 
     CURLE_OK
 }
+
+// ---- SKF(GM/T 0016) 客户端证书桥 ----
+// 配置 LADYBIRD_SKF_LIBRARY(以及可选的 LADYBIRD_SKF_BRIDGE/_STORE/_DEVICE/_APP/_CONTAINER/_PIN)后，
+// 每个新 SSL_CTX 都会挂上 Ukey 容器里的国密客户端证书，且证书验证签名在 SKF 库内完成
+// (私钥不出 token)。实现见 Meta/skfbridge/skfbridge.cpp。
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+mod skf_bridge {
+    use crate::openssl_sys::SSL_CTX;
+    use core::ffi::{c_char, c_int, c_void};
+    use std::sync::OnceLock;
+
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlerror() -> *const c_char;
+    }
+
+    fn last_dlerror() -> String {
+        // SAFETY: dlerror 返回线程本地的错误串。
+        let msg = unsafe { dlerror() };
+        if msg.is_null() {
+            return "unknown dlopen/dlsym failure".to_string();
+        }
+        // SAFETY: msg 指向合法 C 字符串。
+        let cstr = unsafe { std::ffi::CStr::from_ptr(msg) };
+        cstr.to_string_lossy().into_owned()
+    }
+
+    type ConfigureFn =
+        unsafe extern "C" fn(*const c_char, *const c_char, *const c_char, *const c_char, *const c_char, *const c_char, *mut c_char, usize) -> c_int;
+    type AttachFn = unsafe extern "C" fn(*mut c_void, *mut c_char, usize) -> c_int;
+
+    fn env(name: &str) -> Option<String> {
+        std::env::var(name).ok().filter(|v| !v.is_empty())
+    }
+
+    fn configure_fn() -> Option<ConfigureFn> {
+        static FN: OnceLock<Option<ConfigureFn>> = OnceLock::new();
+        FN.get_or_init(|| {
+            let bridge = env("LADYBIRD_SKF_BRIDGE")
+                .unwrap_or_else(|| "libskfbridge.so".to_string());
+            let Ok(bridge_c) = std::ffi::CString::new(bridge) else { return None };
+            // SAFETY: RTLD_NOW 打开自家的桥接库; 路径来自部署环境变量。
+            let handle = unsafe { dlopen(bridge_c.as_ptr(), 2 | 0x100) }; // RTLD_NOW | RTLD_GLOBAL — 桥接符号须全局可见 (libssl 里 dlsym(RTLD_DEFAULT) 找 skfbridge_sign_transcript)
+            if handle.is_null() {
+                eprintln!(
+                    "skfbridge: LADYBIRD_SKF_LIBRARY 已配置但桥接库加载失败 (LADYBIRD_SKF_BRIDGE={}): {}",
+                    bridge_c.to_string_lossy(),
+                    last_dlerror()
+                );
+                return None;
+            }
+            let name = std::ffi::CString::new("skfbridge_configure").ok()?;
+            // SAFETY: 符号来自刚加载的桥接库。
+            let sym = unsafe { dlsym(handle, name.as_ptr()) };
+            if sym.is_null() {
+                eprintln!("skfbridge: 桥接库里没有 skfbridge_configure");
+                return None;
+            }
+            Some(unsafe { std::mem::transmute::<*mut c_void, ConfigureFn>(sym) })
+        })
+        .clone()
+    }
+
+    /// 读环境并完成 SKF 配置（设备/应用/容器就绪）。返回是否可用。
+    pub fn enabled() -> bool {
+        static READY: OnceLock<bool> = OnceLock::new();
+        READY.get_or_init(|| {
+            let Some(library) = env("LADYBIRD_SKF_LIBRARY") else {
+                return false;
+            };
+            let Some(configure) = configure_fn() else {
+                return false;
+            };
+            // NB: 必须逐个转成 CString —— String::as_ptr() 不带 \0 终止符, C 侧读到
+            // 相邻堆数据 (那次运行里是 curl 的 cipher list), 库路径因此损坏。
+            let Ok(library) = std::ffi::CString::new(library) else { return false };
+            let Ok(store) = std::ffi::CString::new(env("LADYBIRD_SKF_STORE").unwrap_or_default()) else { return false };
+            let Ok(device) = std::ffi::CString::new(env("LADYBIRD_SKF_DEVICE").unwrap_or_default()) else { return false };
+            let Ok(app) = std::ffi::CString::new(env("LADYBIRD_SKF_APP").unwrap_or_default()) else { return false };
+            let Ok(container) = std::ffi::CString::new(env("LADYBIRD_SKF_CONTAINER").unwrap_or_default()) else { return false };
+            let Ok(pin) = std::ffi::CString::new(env("LADYBIRD_SKF_PIN").unwrap_or_default()) else { return false };
+
+            let mut err = vec![0u8; 512];
+            // SAFETY: 各指针都指向合法的 \0 结尾 C 字符串, 缓冲区长度如实传递。
+            let rc = unsafe {
+                configure(
+                    library.as_ptr(),
+                    store.as_ptr(),
+                    device.as_ptr(),
+                    app.as_ptr(),
+                    container.as_ptr(),
+                    pin.as_ptr(),
+                    err.as_mut_ptr() as *mut c_char,
+                    err.len(),
+                )
+            };
+            if rc == 0 {
+                if let Some(pos) = err.iter().position(|&b| b == 0) {
+                    err.truncate(pos);
+                }
+                println!(
+                    "skfbridge: 客户端证书就绪 ({})",
+                    String::from_utf8_lossy(&err)
+                );
+                true
+            } else {
+                eprintln!(
+                    "skfbridge: 配置失败: {}",
+                    String::from_utf8_lossy(&err[..err.iter().position(|&b| b == 0).unwrap_or(err.len())])
+                );
+                false
+            }
+        })
+        .clone()
+    }
+
+    /// 沙箱禁止新的可执行映射 (PROT_EXEC mmap) —— SKF 功能必须在 apply_sandbox 之前把
+    /// 桥接库与 SKF 库加载进进程。dlopen 幂等：沙箱后再调 configure 只会拿到已有句柄。
+    pub fn preload() {
+        if env("LADYBIRD_SKF_LIBRARY").is_none() {
+            return;
+        }
+        let bridge = env("LADYBIRD_SKF_BRIDGE")
+            .unwrap_or_else(|| "libskfbridge.so".to_string());
+        let Ok(bridge_c) = std::ffi::CString::new(bridge) else { return };
+        // SAFETY: RTLD_NOW|RTLD_GLOBAL 打开自家的桥接库; libssl 里 dlsym(RTLD_DEFAULT)
+        // 要找到 skfbridge_sign_transcript，所以必须全局可见。
+        let handle = unsafe { dlopen(bridge_c.as_ptr(), 2 | 0x100) };
+        if handle.is_null() {
+            eprintln!("skfbridge: preload 桥接库失败: {}", last_dlerror());
+            return;
+        }
+        // 把 SKF 库本体也加载进来 (libukeysoft 连带 libgmssl 等依赖一起建立映射)。
+        if let Some(library) = env("LADYBIRD_SKF_LIBRARY") {
+            if let Ok(library_c) = std::ffi::CString::new(library) {
+                // SAFETY: 部署环境显式指定的 SKF 库路径。
+                let skf_handle = unsafe { dlopen(library_c.as_ptr(), 2 | 0x100) };
+                if skf_handle.is_null() {
+                    eprintln!("skfbridge: preload SKF 库失败: {}", last_dlerror());
+                }
+            }
+        }
+    }
+
+    /// 把客户端证书 + SKF 桥接签名钥挂到给定 SSL_CTX。
+    pub fn attach(ssl_context: *mut SSL_CTX) {
+        let Some(attach) = (|| {
+            static FN: OnceLock<Option<AttachFn>> = OnceLock::new();
+            FN.get_or_init(|| {
+                let bridge = env("LADYBIRD_SKF_BRIDGE")
+                    .unwrap_or_else(|| "libskfbridge.so".to_string());
+                let Ok(bridge_c) = std::ffi::CString::new(bridge) else { return None };
+                // SAFETY: 同 configure_fn 打开的句柄。
+                let handle = unsafe { dlopen(bridge_c.as_ptr(), 2 | 0x100) }; // RTLD_NOW | RTLD_GLOBAL
+                if handle.is_null() {
+                    return None;
+                }
+                let name = std::ffi::CString::new("skfbridge_attach_ssl").ok()?;
+                // SAFETY: 符号来自刚加载的桥接库。
+                let sym = unsafe { dlsym(handle, name.as_ptr()) };
+                if sym.is_null() {
+                    return None;
+                }
+                Some(unsafe { std::mem::transmute::<*mut c_void, AttachFn>(sym) })
+            })
+            .clone()
+        })() else {
+            return;
+        };
+        let mut err = vec![0u8; 512];
+        // SAFETY: ssl_context 是 libcurl 传来的活 SSL_CTX。
+        let rc = unsafe { attach(ssl_context.cast(), err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc != 0 {
+            eprintln!(
+                "skfbridge: 挂载客户端证书失败: {}",
+                String::from_utf8_lossy(&err[..err.iter().position(|&b| b == 0).unwrap_or(err.len())])
+            );
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+use skf_bridge as skf_bridge_mod;

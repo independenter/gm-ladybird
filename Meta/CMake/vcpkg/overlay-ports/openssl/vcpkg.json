@@ -34,5 +34,5 @@
       "description": "Enable weak-ssl-ciphers"
     }
   },
-  "port-version": 2
+  "port-version": 10
 }

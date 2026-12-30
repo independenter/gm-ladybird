@@ -9,10 +9,10 @@ index 803f372..3fe2d2e 100644
 +curl_ntls_remember_tls
 +curl_ntls_ip_probe_allow
 diff --git a/lib/vtls/openssl.c b/lib/vtls/openssl.c
-index 9e024ad..bb91cdb 100644
+index 9e024ad..37b6272 100644
 --- a/lib/vtls/openssl.c
 +++ b/lib/vtls/openssl.c
-@@ -57,7 +57,326 @@
+@@ -57,7 +57,359 @@
  #endif
  
  #include <openssl/rand.h>
@@ -317,10 +317,43 @@ index 9e024ad..bb91cdb 100644
 +  return listed;
 +}
 +
++/* Hosts listed in LADYBIRD_TLS_HOSTS must not use NTLS, even on loopback: a server that
++   dispatches national, post-quantum and traditional clients by sniffing the ClientHello
++   only reaches its post-quantum channel for a client that offers a plain TLS 1.3 hello. */
++static bool ossl_in_tls_list(const char *hostname)
++{
++  static bool cached;
++  static bool listed;
++  if(!cached) {
++    cached = TRUE;
++    const char *env = getenv("LADYBIRD_TLS_HOSTS");
++    if(env && *env) {
++      size_t n = strlen(hostname);
++      const char *p = env;
++      while(*p) {
++        const char *e = strchr(p, ',');
++        size_t len = e ? (size_t)(e - p) : strlen(p);
++        while(len && (p[0] == ' ' || p[0] == '\t')) { ++p; --len; }
++        while(len && (p[len - 1] == ' ' || p[len - 1] == '\t')) --len;
++        if(len == n && !strncmp(p, hostname, n)) {
++          listed = TRUE;
++          break;
++        }
++        if(!e)
++          break;
++        p = e + 1;
++      }
++    }
++  }
++  return listed;
++}
++
 +static bool ossl_wants_ntls(const char *hostname)
 +{
 +  bool gm;
 +  if(!hostname)
++    return FALSE;
++  if(ossl_in_tls_list(hostname))
 +    return FALSE;
 +  if(!strcmp(hostname, "localhost") || !strcmp(hostname, "127.0.0.1") ||
 +     !strcmp(hostname, "::1"))
@@ -339,7 +372,7 @@ index 9e024ad..bb91cdb 100644
  #ifndef OPENSSL_NO_DSA
  #include <openssl/dsa.h>
  #endif
-@@ -3757,6 +4076,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3757,6 +4109,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
      return result;
    DEBUGASSERT(req_method);
  
@@ -352,7 +385,7 @@ index 9e024ad..bb91cdb 100644
    DEBUGASSERT(!octx->ssl_ctx);
    octx->ssl_ctx =
  #ifdef OPENSSL_HAS_PROVIDERS
-@@ -3771,6 +4096,18 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3771,6 +4129,21 @@
      return CURLE_OUT_OF_MEMORY;
    }
  
@@ -362,6 +395,9 @@ index 9e024ad..bb91cdb 100644
 +    /* The dispatcher of the NTLS state machine only runs it when this is set,
 +       even with the NTLS method. */
 +    SSL_CTX_enable_ntls(octx->ssl_ctx);
++    /* Mark the ctx so integrators can tell NTLS apart and skip TLS1.3-only settings
++       (SSL_CTX_set1_groups_list on an NTLS ctx kills the handshake before ClientHello). */
++    SSL_CTX_set_app_data(octx->ssl_ctx, (void *)1);
 +    /* GmSSL's TLCP server closes the connection on extensions it does not
 +       know, and the session ticket is one of them. */
 +    SSL_CTX_set_options(octx->ssl_ctx, SSL_OP_NO_TICKET);
@@ -371,7 +407,7 @@ index 9e024ad..bb91cdb 100644
    if(cb_setup) {
      result = cb_setup(cf, data, cb_user_data);
      if(result)
-@@ -3848,6 +4185,11 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3848,6 +4218,11 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
      ctx_options |= SSL_OP_NO_SSLv2;
      ctx_options |= SSL_OP_NO_SSLv3;
  
@@ -383,7 +419,7 @@ index 9e024ad..bb91cdb 100644
      result = ossl_set_ssl_version_min_max(cf, octx->ssl_ctx, ssl_version_min);
      if(result)
        return result;
-@@ -3884,6 +4226,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3884,6 +4259,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
    ciphers = conn_config->cipher_list;
    if(!ciphers && (peer->transport != TRNSPRT_QUIC))
      ciphers = NULL;
@@ -396,7 +432,7 @@ index 9e024ad..bb91cdb 100644
    if(ciphers && (ssl_version_min < CURL_SSLVERSION_TLSv1_3)) {
      if(!SSL_CTX_set_cipher_list(octx->ssl_ctx, ciphers)) {
        failf(data, "failed setting cipher list: %s", ciphers);
-@@ -3893,6 +4241,7 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3893,6 +4274,7 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
    }
  
  #ifdef HAVE_SSL_CTX_SET_CIPHERSUITES
@@ -404,7 +440,7 @@ index 9e024ad..bb91cdb 100644
    {
      const char *ciphers13 = conn_config->cipher_list13;
      if(ciphers13 &&
-@@ -4326,6 +4675,21 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
+@@ -4326,6 +4708,21 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
                connssl->peer.origin->hostname, connssl->peer.origin->port);
        }
  
@@ -426,7 +462,7 @@ index 9e024ad..bb91cdb 100644
        return result;
      }
    }
-@@ -4334,6 +4698,14 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
+@@ -4334,6 +4731,14 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
      connssl->connecting_state = ssl_connect_3;
      Curl_ossl_report_handshake(data, octx);
  

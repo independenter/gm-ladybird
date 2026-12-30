@@ -76,6 +76,44 @@ static ErrorOr<void> add_certificate_directories(Vector<Sandbox::PathRule>& path
     return {};
 }
 
+// The SKF (GM/T 0016) library resolves its dependencies (libgmssl.so.3 and friends) through its
+// own runpath, and Landlock only grants what is named here. Parse ldd (safe to run: this happens
+// before the seccomp policy installs) and grant each dependency directory outside the system
+// library paths.
+static void add_skf_library_dependencies(Vector<Sandbox::PathRule>& paths, StringView library)
+{
+    auto command = ByteString::formatted("ldd {}", library);
+    FILE* pipe = popen(command.characters(), "r");
+    if (!pipe)
+        return;
+    char line[1024];
+    while (fgets(line, sizeof(line), pipe)) {
+        StringView view { line, strlen(line) };
+        auto arrow = view.find(" => "sv);
+        if (!arrow.has_value())
+            continue;
+        auto start = arrow.value() + 4;
+        if (start >= view.length() || view[start] != '/')
+            continue;
+        // Search after the arrow: find_any_of scans from the string head, and the spaces inside
+        // " => " would otherwise produce a negative length.
+        auto tail = view.substring_view(start);
+        auto end = start + tail.find_any_of(" ("sv).value_or(tail.length());
+        auto path = view.substring_view(start, end - start);
+        auto slash = path.find_last('/');
+        if (!slash.has_value())
+            continue;
+        auto directory = path.substring_view(0, slash.value());
+        // Libraries that the process has already loaded are reused; granting the directory anyway
+        // would widen the sandbox for nothing.
+        if (directory.is_empty() || directory == "/lib"sv || directory == "/lib64"sv
+            || directory.starts_with("/usr/lib"sv) || directory.starts_with("/lib/x86_64"sv))
+            continue;
+        Sandbox::add_path_if_exists(paths, directory, Sandbox::PathRule::Access::ReadOnly).release_value();
+    }
+    pclose(pipe);
+}
+
 // Landlock binds to inodes. Open each bundle path to grant its symlink target, including targets outside /etc/ssl.
 static ErrorOr<void> add_certificate_store_paths(Vector<Sandbox::PathRule>& paths)
 {
@@ -124,6 +162,33 @@ ErrorOr<void> apply_sandbox(StringView, Vector<ByteString> const& certificates, 
     auto shared_policy = sandbox_policy(certificates, substituted_files, disk_cache_directory);
     for (auto const& path : shared_policy.paths)
         TRY(Sandbox::add_path_if_exists(paths, path.path, path.access));
+
+    // The SKF (GM/T 0016) client certificate bridge: dlopen the bridge and the Ukey-provided SKF
+    // library, and give the soft-Ukey store read/write access. Without the feature's environment
+    // variables nothing is granted beyond the rules above.
+    auto skf_library = Core::Environment::get("LADYBIRD_SKF_LIBRARY"sv);
+    auto skf_bridge = Core::Environment::get("LADYBIRD_SKF_BRIDGE"sv);
+    auto skf_store = Core::Environment::get("LADYBIRD_SKF_STORE"sv);
+    auto add_parent_directory = [](Vector<Sandbox::PathRule>& target, StringView file) -> ErrorOr<void> {
+        auto slash = file.find_last('/');
+        if (!slash.has_value())
+            return {};
+        return Sandbox::add_path_if_exists(target, file.substring_view(0, *slash), Sandbox::PathRule::Access::ReadOnly);
+    };
+    if (skf_library.has_value() && !skf_library->is_empty()) {
+        TRY(Sandbox::add_path_if_exists(paths, *skf_library, Sandbox::PathRule::Access::ReadOnly));
+        // The SKF library usually brings its own helper libraries in its directory.
+        TRY(add_parent_directory(paths, *skf_library));
+        add_skf_library_dependencies(paths, *skf_library);
+    }
+    if (skf_bridge.has_value() && !skf_bridge->is_empty())
+        TRY(Sandbox::add_path_if_exists(paths, *skf_bridge, Sandbox::PathRule::Access::ReadOnly));
+    if (skf_store.has_value() && !skf_store->is_empty())
+        TRY(Sandbox::add_path_if_exists(paths, *skf_store, Sandbox::PathRule::Access::ReadWrite));
+    // The signing chain the bridge appends to the client certificate (extra chain up to the root).
+    if (auto skf_ca_file = Core::Environment::get("LADYBIRD_SKF_CA_FILE"sv);
+        skf_ca_file.has_value() && !skf_ca_file->is_empty())
+        TRY(Sandbox::add_path_if_exists(paths, *skf_ca_file, Sandbox::PathRule::Access::ReadOnly));
 
     TRY(Sandbox::restrict_filesystem(paths.span()));
 

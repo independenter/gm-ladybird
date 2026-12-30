@@ -22,13 +22,22 @@ if(NOT EXISTS "${SOURCE_PATH}/Configure")
     file(REMOVE_RECURSE "${SOURCE_PATH}")
     file(COPY "${TONGSUO_SOURCE_DIR}/" DESTINATION "${SOURCE_PATH}")
     file(REMOVE_RECURSE "${SOURCE_PATH}/.git")
-    vcpkg_apply_patches(
-        SOURCE_PATH "${SOURCE_PATH}"
-        PATCHES
-            0001-Record-Send-and-accept-0x0301-record-version-for-NTL.patch
-            0002-Record-Keep-0x0101-in-the-NTLS-record-header.patch
-            0003-Ignore-the-vcpkg-configure-wrapper-directory.patch
-    )
+    # Ladybird 的 NTLS/GB-T 补丁只对"干净的 8.5.0 源码"生效; 若拷贝来源 (子模块
+    # 工作树) 已带同样的修复 (按 GB/T 38636 注释探测), 跳过以免 patch 冲突。
+    set(NEEDS_NTLS_PATCHES ON)
+    if(EXISTS "${SOURCE_PATH}/ssl/record/methods/tls_common.c")
+        file(READ "${SOURCE_PATH}/ssl/record/methods/tls_common.c" TLS_COMMON_SRC)
+        if(TLS_COMMON_SRC MATCHES "GB/T 38636")
+            set(NEEDS_NTLS_PATCHES OFF)
+        endif()
+    endif()
+    if(NEEDS_NTLS_PATCHES)
+        vcpkg_apply_patches(
+            SOURCE_PATH "${SOURCE_PATH}"
+            PATCHES
+                0001-ladybird-ntls.patch
+        )
+    endif()
 endif()
 
 vcpkg_list(SET CONFIGURE_OPTIONS

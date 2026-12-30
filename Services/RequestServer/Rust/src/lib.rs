@@ -278,6 +278,10 @@ mod entry {
 
         tls::initialize(options.certificate_path.is_some());
 
+        // The SKF (GM/T 0016) client certificate bridge must be mapped in before the sandbox:
+        // the seccomp policy rejects executable mappings, so nothing can be dlopened afterwards.
+        tls::skf_preload();
+
         // NB: The sandbox goes in before the runtime starts its threads, since Landlock only confines threads that
         //     start after it is applied.
         apply_sandbox(ffi_options, &substituted_files, disk_cache_directory.as_deref())?;
