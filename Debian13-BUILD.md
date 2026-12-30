@@ -172,6 +172,57 @@ TLS 已从 vcpkg 的 OpenSSL 3.6.5 整体切换为 **Tongsuo 8.5.0**（基于 Op
   `SSL_get_version()` 的真实协商协议），证书对话框也有"协议"行。
 - 切换后全量重编过 vcpkg 依赖（curl/qtbase 重链），标准 TLS 回归通过。
 
+### SKF（GM/T 0016）双向认证（已打通）
+
+服务端发起 CertificateRequest 时，浏览器自动出示 Ukey 容器里的国密客户端
+证书，CertificateVerify 的 SM2 签名在 SKF 库内完成（私钥不出 token）：
+
+- **桥接库**：`Meta/skfbridge/skfbridge.cpp`（`./build.sh` 手工编译到
+  `Build/release/lib/libskfbridge.so`）。职责：按环境变量加载 Ukey 的 SKF
+  动态库 → 打开设备/应用/容器/验 PIN → 导出签名证书与加密证书 → 把
+  "证书 + SKF 签名"挂上 curl 传来的 SSL_CTX。
+- **启用开关**（RequestServer 进程的环境变量，UI 启动时全局导出即可）：
+  `LADYBIRD_SKF_LIBRARY`（SKF 库路径，总开关）、`LADYBIRD_SKF_STORE`（软
+  Ukey 数据目录）、`LADYBIRD_SKF_APP/_CONTAINER/_PIN`、`LADYBIRD_SKF_BRIDGE`
+  （桥接库路径）、`LADYBIRD_SKF_CA_FILE`（客户端证书的签发 CA PEM，进
+  客户端证书链）。
+- **沙箱放行**：`SandboxLinux.cpp` 按上述环境变量给 Landlock 加只读/读写
+  规则（SKF 库依赖目录用 ldd 解析后放行）；seccomp 禁止可执行 mmap，所以
+  `tls::skf_preload()` 在 apply_sandbox **之前**把桥接库和 SKF 库加载进进程
+  （dlopen 幂等）。
+- **实测**：GmSSL `tlcp_server -cert_request` 双向认证，浏览器页面渲染
+  HTTP 200；12443（Ukey 服务双证书端点）与公网站点（TLS1.3 + X25519MLKEM768）
+  回归通过。
+
+#### SKF/TLCP 的坑（本轮踩过，都已解决）
+
+1. **Tongsuo 的 NTLS 客户端链组成**（子模块 commit `45cc28877`）：
+   GmSSL 把客户端链里第一张之后的证书**一律当 CA** 校验
+   （`x509_certs_verify` 要求 ca=TRUE + keyCertSign），所以 ECC 套件的客户端
+   链必须只发 `[签名证书, CA链]`（GB/T 38636 本来就规定加密证书只在
+   ECDHE 套件的客户端认证里出示）。`ssl_add_cert_chain_ntls` 原本 sign/enc
+   任一缺失就发**空链**，也一并修了（`c407ebb12` 补 NULL 守卫，否则
+   enc_pk=NULL 直接段错误）。
+2. **"只有 SM2DHE 才发 CertificateVerify"是误诊**（`728223144` revert）：
+   GmSSL 服务端只要开了 `-cert_request`，`tls_init` 就无条件期待
+   CertificateVerify（ECC 套件也要）；Tongsuo 服务端同样期待。真正的历史
+   失败原因是链校验，不是 CertVerify 本身。
+3. **CertificateVerify 的摘要口径**（`eb0183e2f`）：Tongsuo 原来先
+   SM3(transcript) 再把摘要当消息，签出 e=SM3(Z||SM3(transcript))；GmSSL 验
+   的是 e=SM3(Z||transcript)。改回直接签握手消息原始字节，签名/验签两端同改。
+4. **OpenSSL 3.x 的 provider 路径绕过 EC_KEY_METHOD**：占位私钥（d=1）会
+   被 EVP_DigestSignInit_ex 导入默认 provider，SKF 签名钩子根本不执行。
+   所以桥接库导出 `skfbridge_sign_transcript`（自己算 Z + SM3(Z||transcript)
+   后调 SKF_ECCSignData），Tongsuo 的 CertVerify 构造 dlsym 到该符号就绕过
+   EVP 直签。Rust FFI 侧必须用 **CString**（`String::as_ptr()` 无 \0，
+   实测把相邻堆里的 cipher list 拼进了 SKF 库路径）。
+5. **SSL_CTX_set1_groups_list 会杀死 NTLS 握手**（连 ClientHello 都发不出，
+   服务端只看到空连接）。curl 补丁给 NTLS ctx 打 `SSL_CTX_set_app_data`
+   标记，Ladybird 的组列表（X25519MLKEM768 等）对 NTLS ctx 跳过。
+6. **SKF 签名 blob 与公钥 blob 同款布局**：ECCSIGNATUREBLOB 的 r/s 也是
+   64 字节槽**右对齐**（GM/T 0017），取槽尾 32 字节；取前 32 字节读到的
+   是零，签名必然无效。
+
 ## 构建结果（2026-12-27）
 
 ### 踩坑：`run` 后面直接跟网址会报错
