@@ -584,7 +584,6 @@ impl VerificationContext<'_> {
     }
 
     /// The certificates that the verification may build its chain with, but that it does not trust.
-    #[cfg(target_os = "macos")]
     pub fn untrusted(&self) -> CertificateStack<'_> {
         // SAFETY: The context is alive, and its untrusted certificates stay as they are while it is borrowed.
         unsafe { CertificateStack::from_ptr(X509_STORE_CTX_get0_untrusted(self.as_ptr())) }

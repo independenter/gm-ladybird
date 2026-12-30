@@ -23,6 +23,8 @@ static int attempt(const char *host, const char *port, int iterations, int dual)
             failed++;
         } else {
             SSL_set_bio(ssl, bio, bio);
+        SSL_set_tlsext_host_name(ssl, host);
+        SSL_set1_host(ssl, host);
             int rc = SSL_connect(ssl);
             if (rc == 1) {
                 const char *v = SSL_get_version(ssl);
@@ -39,8 +41,7 @@ static int attempt(const char *host, const char *port, int iterations, int dual)
                 failed++;
             }
         }
-        SSL_free(ssl);
-        BIO_free_all(bio);
+        SSL_free(ssl); /* ssl owns bio after SSL_set_bio; do not free it again */
         SSL_CTX_free(ctx);
     }
     return failed;

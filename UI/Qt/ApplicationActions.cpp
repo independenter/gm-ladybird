@@ -11,6 +11,7 @@
 #include <LibWebCommon/CSS/PreferredMotion.h>
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebView/CrashReportOutbox.h>
+#include <LibWebView/RequestServerManager.h>
 #include <LibWebView/UserAgent.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/Bookmarks.h>
@@ -19,6 +20,7 @@
 #include <UI/Qt/ExtensionShortcut.h>
 #include <UI/Qt/ExtensionWindow.h>
 #include <UI/Qt/HubConnection.h>
+#include <UI/Qt/Lang.h>
 #include <UI/Qt/LocationEdit.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/StringUtils.h>
@@ -30,6 +32,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QShortcut>
 #include <QTimer>
@@ -121,6 +124,9 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         edit_menu->addSeparator();
     }
     edit_menu->addAction(m_open_settings_action);
+    if (for_browser_window == ForBrowserWindow::Yes) {
+        edit_menu->addAction(m_clear_ntls_cache_action);
+    }
 
     auto* view_menu = menu_bar->addMenu("&View");
     if (for_browser_window == ForBrowserWindow::Yes) {
@@ -445,6 +451,24 @@ void Application::create_application_actions(PageOptions const& options)
     m_open_file_action = make_action("&Open File…"sv, [this]() { open_file(); });
 
     m_open_settings_action = make_action("Settings"sv, [this]() { activate_or_open_tab_with_url(URL::about_settings()); });
+
+    m_clear_ntls_cache_action = make_action(LadybirdLang::is_chinese()
+        ? StringView { "清除国密协议缓存"sv }
+        : StringView { "Clear GM Protocol Cache"sv }, [this]() {
+        QMessageBox::StandardButton const choice = QMessageBox::question(
+            active_window_if_any(),
+            LadybirdLang::tr("清除国密协议缓存", "Clear GM Protocol Cache"),
+            LadybirdLang::tr(
+                "将删除已记录的国密/国际协议探测缓存，之后每个网站在下次连接时重新探测。确定吗？",
+                "This deletes the cached GM/standard TLS probe results. Every site is probed again on its next connection. Continue?"));
+        if (choice != QMessageBox::StandardButton::Yes)
+            return;
+        WebView::RequestServerManager::the().clear_ntls_probes();
+        QMessageBox::information(
+            active_window_if_any(),
+            LadybirdLang::tr("清除国密协议缓存", "Clear GM Protocol Cache"),
+            LadybirdLang::tr("国密协议缓存已清除。", "The GM protocol cache has been cleared."));
+    });
 
     m_open_downloads_action = make_action("Downloads"sv, [this]() { activate_or_open_tab_with_url(URL::about_downloads()); });
 
@@ -811,6 +835,34 @@ void Application::create_help_actions()
         open_feedback_page(URL::about_crashes());
     });
     update_review_crash_reports_action();
+    m_help_menu->addSeparator();
+
+    // The UI language applies to the strings this browser adds over upstream. The change lands
+    // after a restart, since the menus are built once.
+    auto* language_menu = m_help_menu->addMenu(LadybirdLang::tr("Language / 界面语言", "Language / 界面语言"));
+    m_ui_language_chinese_action = add_menu_action(*language_menu, "中文"sv, [this]() {
+        LadybirdLang::set_language("zh");
+        QMessageBox::information(active_window_if_any(),
+            LadybirdLang::tr("界面语言", "UI Language"),
+            LadybirdLang::tr("将在重启浏览器后生效。", "The change applies after the browser restarts."));
+    });
+    m_ui_language_english_action = add_menu_action(*language_menu, "English"sv, [this]() {
+        LadybirdLang::set_language("en");
+        QMessageBox::information(active_window_if_any(),
+            LadybirdLang::tr("界面语言", "UI Language"),
+            LadybirdLang::tr("将在重启浏览器后生效。", "The change applies after the browser restarts."));
+    });
+    auto update_language_actions = [this]() {
+        QString const language = LadybirdLang::language().toLower();
+        bool const chinese = language.startsWith("zh");
+        bool const english = language.startsWith("en");
+        m_ui_language_chinese_action->setChecked(chinese || (!chinese && !english && LadybirdLang::is_chinese()));
+        m_ui_language_english_action->setChecked(english || (!chinese && !english && !LadybirdLang::is_chinese()));
+    };
+    m_ui_language_chinese_action->setCheckable(true);
+    m_ui_language_english_action->setCheckable(true);
+    update_language_actions();
+
     m_help_menu->addSeparator();
 
     add_menu_action(*m_help_menu, "About " BROWSER_NAME ""sv, [this]() {

@@ -169,3 +169,26 @@ git -C Meta/CMake/vcpkg/Tongsuo branch -D ladybird-tongsuo-8.5.0  # 清掉旧本
 ```
 
 openssl 端口 ABI 变了会自动重编，无需清理缓存。
+
+## 国密自动降级与探测缓存（2026-12-30）
+
+curl 补丁（`Meta/CMake/vcpkg/overlay-ports/curl/tongsuo-ntls.patch`）现已支持：
+
+- **自动探测回退**：未缓存的 https 域名先发 TLCP 握手；服务器拒绝（协议层失败）
+  时由 RequestServer 记录并整请求重试一次（全新 TCP 连接直接走标准 TLS）。
+  同连接重试不可行——TLCP 失败后服务器会关闭 TCP 连接。
+- **探测缓存**：`<cache>/Cache/NTLSCache.txt`（每行 `域名 gm|tls`），命中后不再
+  双握手。缓存必须在磁盘缓存目录内——沙箱只允许 RequestServer 写那里。
+  IP 直连站点不探测不缓存；loopback 与 `LADYBIRD_NTLS_HOSTS` 清单语义不变。
+- **关闭开关**：`LADYBIRD_NTLS_MODE=off` 恢复纯清单行为。
+- **清理**：编辑菜单"清除国密协议缓存"（IPC `clear_ntls_probes` 删缓存文件，
+  补丁检测 mtime 变化自动重载）。
+- **i18n**：`UI/Qt/Lang.h` 双语（中/英）；语言 = `LADYBIRD_UI_LANG` 环境变量 >
+  QSettings 持久偏好（帮助菜单 Language / 界面语言 可切换）> 系统语言；重启生效。
+
+补丁重生成方法：在 `C:\work\tools\_patchwork\curl-src`（curl-8_24_0 干净 clone +
+旧补丁基线）上改源码后 `git diff e84766b -- lib/vtls/openssl.c lib/vtls/openssl.h
+lib/libcurl.def`（注意导出须加进 `libcurl.def` 白名单；Windows 仅列出的符号导出）。
+curl 端口改动必须**强制重新 configure** 才生效（删 `Build/release/build.ninja`、
+`CMakeCache.txt`、根级 `CMakeFiles/` 后重跑构建；注意删缓存后 pkg-config 路径等
+依赖环境变量会重新探测，PATH 必须正确）。

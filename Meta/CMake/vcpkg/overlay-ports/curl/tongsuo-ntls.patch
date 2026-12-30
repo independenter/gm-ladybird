@@ -1,8 +1,18 @@
+diff --git a/lib/libcurl.def b/lib/libcurl.def
+index 803f372..3fe2d2e 100644
+--- a/lib/libcurl.def
++++ b/lib/libcurl.def
+@@ -99,3 +99,5 @@ curl_ws_meta
+ curl_ws_recv
+ curl_ws_send
+ curl_ws_start_frame
++curl_ntls_remember_tls
++curl_ntls_ip_probe_allow
 diff --git a/lib/vtls/openssl.c b/lib/vtls/openssl.c
-index 9e024ad..8dafcd2 100644
+index 9e024ad..bb91cdb 100644
 --- a/lib/vtls/openssl.c
 +++ b/lib/vtls/openssl.c
-@@ -57,7 +57,50 @@
+@@ -57,7 +57,326 @@
  #endif
  
  #include <openssl/rand.h>
@@ -13,21 +23,278 @@ index 9e024ad..8dafcd2 100644
 +/* NB: Tongsuo does NTLS (TLCP) with a dedicated SSL_METHOD. A context built
 +   from TLS_client_method() plus SSL_CTX_enable_ntls() alone still walks the
 +   generic TLS state machine, so for hosts that this heuristic picks, the
-+   NTLS method is what must be handed to SSL_CTX_new(). Loopback hosts always
-+   get NTLS; additional GM sites are listed in LADYBIRD_NTLS_HOSTS as a
-+   comma-separated set of hostnames or IP literals, read once. */
-+static bool ossl_wants_ntls(const char *hostname)
-+{
-+  if(!hostname)
-+    return false;
-+  if(!strcmp(hostname, "localhost") || !strcmp(hostname, "127.0.0.1") ||
-+     !strcmp(hostname, "::1"))
-+    return true;
++   NTLS method is what must be handed to SSL_CTX_new().
 +
++   Named hosts are probed: the first connection attempts TLCP, and when the
++   server does not speak it, ossl_connect_step2 falls back to a standard
++   TLS_client_method() context and remembers the result in an on-disk cache
++   so later connections skip the failing attempt. IP literals are never
++   cached (they change owners); loopback hosts and hosts listed in
++   LADYBIRD_NTLS_HOSTS always use NTLS. */
++
++#include <sys/stat.h>
++#include <time.h>
++
++#define NTLS_CACHE_MAX 512
++
++struct ntls_cache_entry {
++  char *hostname;
++  bool gm;                /* TRUE: TLCP worked, FALSE: fell back to TLS */
++  bool trusted;           /* recorded because its cert is user-trusted */
++};
++
++static struct ntls_cache_entry ntls_cache[NTLS_CACHE_MAX];
++static size_t ntls_cache_len;
++
++/* A host whose last TLCP probe failed is not probed again for a while: national GM appliances
++   are known to misbehave when a client hammers them with aborted TLCP handshakes. Session-only
++   (in memory); the host is unpaused when the user trusts its certificate. */
++#define NTLS_FAIL_PAUSE_SECONDS 300
++
++struct ntls_fail_entry {
++  char *hostname;
++  time_t paused_until;
++};
++
++static struct ntls_fail_entry ntls_fail[NTLS_CACHE_MAX];
++static size_t ntls_fail_len;
++static char ntls_cache_path[1024];
++static bool ntls_cache_path_done;
++static bool ntls_cache_stat_done;
++static long ntls_cache_stat_size = -1;
++static long ntls_cache_stat_mtime = -1;
++
++static bool ntls_host_is_ip_literal(const char *hostname)
++{
++  const char *p;
++  int dots = 0, digits = 0;
++  if(strchr(hostname, ':'))
++    return TRUE;                     /* IPv6 literal (names have no colons) */
++  for(p = hostname; *p; ++p) {
++    if(*p == '.')
++      dots++;
++    else if(*p >= '0' && *p <= '9')
++      digits++;
++    else
++      return FALSE;
++  }
++  return dots > 0 && digits > 0;
++}
++
++static void ntls_cache_stat_refresh(void)
++{
++  struct stat st;
++  if(!stat(ntls_cache_path, &st)) {
++    ntls_cache_stat_size = (long)st.st_size;
++    ntls_cache_stat_mtime = (long)st.st_mtime;
++  }
++  else {
++    ntls_cache_stat_size = -1;
++    ntls_cache_stat_mtime = -1;
++  }
++  ntls_cache_stat_done = TRUE;
++}
++
++static void ntls_cache_reset(void)
++{
++  size_t i;
++  for(i = 0; i < ntls_cache_len; ++i)
++    free(ntls_cache[i].hostname);
++  ntls_cache_len = 0;
++}
++
++/* (Re)load the cache when the file changed on disk, so an externally
++   cleared or edited file takes effect without a restart. */
++static void ntls_cache_load(void)
++{
++  FILE *f;
++  char line[1200];
++
++  if(!ntls_cache_path_done) {
++    const char *env = getenv("LADYBIRD_NTLS_CACHE_FILE");
++    ntls_cache_path_done = TRUE;
++    if(env && *env && strlen(env) < sizeof(ntls_cache_path))
++      strcpy(ntls_cache_path, env);
++    ntls_cache_stat_refresh();
++  }
++
++  if(!ntls_cache_path[0])
++    return;
++  if(ntls_cache_stat_done) {
++    struct stat st;
++    bool present = !stat(ntls_cache_path, &st);
++    if(!present && ntls_cache_stat_size < 0)
++      return;                        /* never seen and still absent */
++    if(present && (long)st.st_size == ntls_cache_stat_size &&
++                  (long)st.st_mtime == ntls_cache_stat_mtime)
++      return;                        /* unchanged */
++  }
++  ntls_cache_stat_refresh();
++  ntls_cache_reset();
++  f = fopen(ntls_cache_path, "r");
++  if(!f)
++    return;                          /* cleared externally */
++  while(fgets(line, sizeof(line), f)) {
++    char *sp, *cp;
++    size_t n;
++    cp = strchr(line, '#');
++    if(cp)
++      *cp = '\0';
++    sp = strchr(line, ' ');
++    if(!sp)
++      continue;
++    *sp = '\0';
++    if(!strcmp(sp + 1, "gm"))
++      ;
++    else if(!strcmp(sp + 1, "tls"))
++      ;
++    else
++      continue;
++    n = strlen(line);
++    while(n && (line[n-1] == '\n' || line[n-1] == '\r'))
++      line[--n] = '\0';
++    if(!n || ntls_cache_len >= NTLS_CACHE_MAX)
++      continue;
++    ntls_cache[ntls_cache_len].hostname = curlx_strdup(line);
++    ntls_cache[ntls_cache_len].gm = !strcmp(sp + 1, "gm");
++    ntls_cache[ntls_cache_len].trusted = FALSE;
++    ntls_cache_len++;
++  }
++  fclose(f);
++}
++
++static void ntls_cache_save(void)
++{
++  char tmppath[1200];
++  FILE *f;
++  size_t i;
++  if(!ntls_cache_path[0])
++    return;
++  snprintf(tmppath, sizeof(tmppath), "%s.tmp", ntls_cache_path);
++  f = fopen(tmppath, "w");
++  if(!f)
++    return;
++  fputs("# ladybird NTLS probe cache, one '<host> gm|tls' per line\n", f);
++  for(i = 0; i < ntls_cache_len; ++i)
++    fprintf(f, "%s %s%s\n", ntls_cache[i].hostname,
++            ntls_cache[i].gm ? "gm" : "tls",
++            ntls_cache[i].trusted ? " # trusted" : "");
++  fclose(f);
++  if(rename(tmppath, ntls_cache_path))
++    remove(tmppath);
++  ntls_cache_stat_refresh();
++}
++
++static struct ntls_cache_entry *ntls_cache_find(const char *hostname)
++{
++  size_t i;
++  for(i = 0; i < ntls_cache_len; ++i) {
++    if(!strcmp(ntls_cache[i].hostname, hostname))
++      return &ntls_cache[i];
++  }
++  return NULL;
++}
++
++/* Remember how 'hostname' was served; IP literals are never cached. */
++static void ntls_cache_put(const char *hostname, bool gm, bool trusted)
++{
++  struct ntls_cache_entry *e;
++  bool changed = FALSE;
++  if(!hostname || ntls_host_is_ip_literal(hostname))
++    return;
++  ntls_cache_load();
++  e = ntls_cache_find(hostname);
++  if(e) {
++    if(e->gm != gm) {
++      e->gm = gm;
++      changed = TRUE;
++    }
++    if(trusted && !e->trusted) {
++      e->trusted = TRUE;
++      changed = TRUE;
++    }
++  }
++  else if(ntls_cache_len < NTLS_CACHE_MAX) {
++    e = &ntls_cache[ntls_cache_len++];
++    e->hostname = curlx_strdup(hostname);
++    e->gm = gm;
++    e->trusted = trusted;
++    changed = TRUE;
++  }
++  if(changed)
++    ntls_cache_save();
++}
++
++static bool ntls_cache_get(const char *hostname, bool *gm)
++{
++  struct ntls_cache_entry *e;
++  ntls_cache_load();
++  e = ntls_cache_find(hostname);
++  if(!e)
++    return FALSE;
++  *gm = e->gm;
++  return TRUE;
++}
++
++/* Exported for RequestServer: it retries a failed TLCP probe as a fresh request and records the
++   host so that the retried connection skips the probe. IP literals are never cached. */
++CURL_EXTERN void curl_ntls_remember_tls(const char *hostname)
++{
++  ntls_cache_put(hostname, FALSE, FALSE);
++}
++
++static void ntls_mark_probe_failed(const char *hostname)
++{
++  time_t now = time(NULL);
++  size_t i;
++  if(!hostname)
++    return;
++  for(i = 0; i < ntls_fail_len; ++i) {
++    if(!strcmp(ntls_fail[i].hostname, hostname)) {
++      ntls_fail[i].paused_until = now + NTLS_FAIL_PAUSE_SECONDS;
++      return;
++    }
++  }
++  if(ntls_fail_len < NTLS_CACHE_MAX) {
++    ntls_fail[ntls_fail_len].hostname = curlx_strdup(hostname);
++    ntls_fail[ntls_fail_len].paused_until = now + NTLS_FAIL_PAUSE_SECONDS;
++    ntls_fail_len++;
++  }
++}
++
++static bool ntls_probe_is_paused(const char *hostname)
++{
++  time_t now = time(NULL);
++  size_t i;
++  for(i = 0; i < ntls_fail_len; ++i) {
++    if(!strcmp(ntls_fail[i].hostname, hostname))
++      return now < ntls_fail[i].paused_until;
++  }
++  return FALSE;
++}
++
++/* Exported for RequestServer: trusting a certificate unpauses the host right away. */
++CURL_EXTERN void curl_ntls_ip_probe_allow(const char *hostname)
++{
++  size_t i;
++  if(!hostname)
++    return;
++  for(i = 0; i < ntls_fail_len; ++i) {
++    if(!strcmp(ntls_fail[i].hostname, hostname)) {
++      free(ntls_fail[i].hostname);
++      ntls_fail[i] = ntls_fail[ntls_fail_len - 1];
++      ntls_fail_len--;
++      return;
++    }
++  }
++}
++
++static bool ossl_in_ntls_list(const char *hostname)
++{
 +  static bool cached;
 +  static bool listed;
 +  if(!cached) {
-+    cached = true;
++    cached = TRUE;
 +    const char *env = getenv("LADYBIRD_NTLS_HOSTS");
 +    if(env && *env) {
 +      size_t n = strlen(hostname);
@@ -35,10 +302,10 @@ index 9e024ad..8dafcd2 100644
 +      while(*p) {
 +        const char *e = strchr(p, ',');
 +        size_t len = e ? (size_t)(e - p) : strlen(p);
-+        while(len && (p[0] == ' ' || p[0] == '	')) { ++p; --len; }
-+        while(len && (p[len - 1] == ' ' || p[len - 1] == '	')) --len;
++        while(len && (p[0] == ' ' || p[0] == '\t')) { ++p; --len; }
++        while(len && (p[len - 1] == ' ' || p[len - 1] == '\t')) --len;
 +        if(len == n && !strncmp(p, hostname, n)) {
-+          listed = true;
++          listed = TRUE;
 +          break;
 +        }
 +        if(!e)
@@ -49,11 +316,30 @@ index 9e024ad..8dafcd2 100644
 +  }
 +  return listed;
 +}
++
++static bool ossl_wants_ntls(const char *hostname)
++{
++  bool gm;
++  if(!hostname)
++    return FALSE;
++  if(!strcmp(hostname, "localhost") || !strcmp(hostname, "127.0.0.1") ||
++     !strcmp(hostname, "::1"))
++    return TRUE;
++  if(ossl_in_ntls_list(hostname))
++    return TRUE;
++  if(ntls_probe_is_paused(hostname))
++    return FALSE;                    /* recently failed: do not hammer the server */
++  /* IP literals are probed too, but their result is never cached: IPs change owners, and a
++     cached verdict could outlive the server that earned it. Loopback above is always NTLS. */
++  if(ntls_cache_get(hostname, &gm))
++    return gm;
++  return TRUE;                       /* unknown host: probe TLCP first */
++}
 +#endif
  #ifndef OPENSSL_NO_DSA
  #include <openssl/dsa.h>
  #endif
-@@ -3757,6 +3772,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3757,6 +4076,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
      return result;
    DEBUGASSERT(req_method);
  
@@ -66,11 +352,12 @@ index 9e024ad..8dafcd2 100644
    DEBUGASSERT(!octx->ssl_ctx);
    octx->ssl_ctx =
  #ifdef OPENSSL_HAS_PROVIDERS
-@@ -3771,6 +3792,17 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3771,6 +4096,18 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
      return CURLE_OUT_OF_MEMORY;
    }
  
 +#ifdef TONGSUO_VERSION_NUMBER
++  octx->ntls_probe = ossl_use_ntls;
 +  if(ossl_use_ntls) {
 +    /* The dispatcher of the NTLS state machine only runs it when this is set,
 +       even with the NTLS method. */
@@ -84,7 +371,7 @@ index 9e024ad..8dafcd2 100644
    if(cb_setup) {
      result = cb_setup(cf, data, cb_user_data);
      if(result)
-@@ -3848,6 +3880,11 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3848,6 +4185,11 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
      ctx_options |= SSL_OP_NO_SSLv2;
      ctx_options |= SSL_OP_NO_SSLv3;
  
@@ -96,7 +383,7 @@ index 9e024ad..8dafcd2 100644
      result = ossl_set_ssl_version_min_max(cf, octx->ssl_ctx, ssl_version_min);
      if(result)
        return result;
-@@ -3884,6 +3921,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3884,6 +4226,12 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
    ciphers = conn_config->cipher_list;
    if(!ciphers && (peer->transport != TRNSPRT_QUIC))
      ciphers = NULL;
@@ -109,7 +396,7 @@ index 9e024ad..8dafcd2 100644
    if(ciphers && (ssl_version_min < CURL_SSLVERSION_TLSv1_3)) {
      if(!SSL_CTX_set_cipher_list(octx->ssl_ctx, ciphers)) {
        failf(data, "failed setting cipher list: %s", ciphers);
-@@ -3893,6 +3936,7 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
+@@ -3893,6 +4241,7 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
    }
  
  #ifdef HAVE_SSL_CTX_SET_CIPHERSUITES
@@ -117,3 +404,64 @@ index 9e024ad..8dafcd2 100644
    {
      const char *ciphers13 = conn_config->cipher_list13;
      if(ciphers13 &&
+@@ -4326,6 +4675,21 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
+               connssl->peer.origin->hostname, connssl->peer.origin->port);
+       }
+ 
++#ifdef TONGSUO_VERSION_NUMBER
++      /* A refusal to speak TLCP is a protocol-level failure: remember the host so the retried
++         connection, and later ones, speak standard TLS directly. A certificate that failed
++         verification means the server DID speak TLCP, and must not be remembered as TLS. */
++      if(octx->ntls_probe) {
++        const char *hostname = connssl->peer.peer ?
++          connssl->peer.peer->hostname : connssl->peer.origin->hostname;
++        if(result == CURLE_SSL_CONNECT_ERROR)
++          ntls_cache_put(hostname, FALSE, FALSE);
++        /* A refused TLCP attempt, or a certificate the user has not trusted yet: pause probing
++           this host so national appliances are not hammered with aborted handshakes. */
++        ntls_mark_probe_failed(hostname);
++      }
++#endif
++
+       return result;
+     }
+   }
+@@ -4334,6 +4698,14 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
+     connssl->connecting_state = ssl_connect_3;
+     Curl_ossl_report_handshake(data, octx);
+ 
++#ifdef TONGSUO_VERSION_NUMBER
++    if(octx->ntls_probe) {
++      const char *hostname = connssl->peer.peer ?
++        connssl->peer.peer->hostname : connssl->peer.origin->hostname;
++      ntls_cache_put(hostname, TRUE, FALSE);
++    }
++#endif
++
+ #if defined(HAVE_SSL_SET1_ECH_CONFIG_LIST) && !defined(HAVE_BORINGSSL_LIKE)
+     if(Curl_ssl_ech_enabled(cf)) {
+       struct ssl_filter_config *conn_config =
+diff --git a/lib/vtls/openssl.h b/lib/vtls/openssl.h
+index 1a37857..52f778e 100644
+--- a/lib/vtls/openssl.h
++++ b/lib/vtls/openssl.h
+@@ -111,8 +111,19 @@ struct ossl_ctx {
+   BIT(sectrust_verified);           /* peer was verified by sectrust */
+   BIT(sectrust_session);            /* session from sectrust verified peer */
+ #endif
++#ifdef TONGSUO_VERSION_NUMBER
++  /* NTLS (TLCP) probe state */
++  BIT(ntls_probe);                  /* this ctx runs a TLCP-first probe */
++#endif
+ };
+ 
++/* Records that `hostname` is served over standard TLS, so later connections skip the TLCP
++   probe. RequestServer's request-level fallback calls this before redoing the request. */
++CURL_EXTERN void curl_ntls_remember_tls(const char *hostname);
++
++/* Unpauses TLCP probing for a host whose certificate the user just trusted. */
++CURL_EXTERN void curl_ntls_ip_probe_allow(const char *hostname);
++
+ size_t Curl_ossl_version(char *buffer, size_t size);
+ 
+ typedef CURLcode Curl_ossl_ctx_setup_cb(struct Curl_cfilter *cf,

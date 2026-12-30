@@ -15,6 +15,7 @@
 #include <UI/Qt/Autocomplete.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Icon.h>
+#include <UI/Qt/Lang.h>
 #include <UI/Qt/LocationEdit.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/Motion.h>
@@ -1540,7 +1541,9 @@ void LocationEdit::update_location_icon()
         // connection or an international TLS one.
         auto label_width = 0;
         if (m_certificate_is_ntls.has_value()) {
-            auto label = *m_certificate_is_ntls ? QStringLiteral("国密") : QStringLiteral("国际");
+            auto label = *m_certificate_is_ntls
+                ? LadybirdLang::tr("国密", "GM (TLCP)")
+                : LadybirdLang::tr("国际", "Standard");
             m_leading_icon_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             m_leading_icon_button->setText(label);
             auto font = m_leading_icon_button->font();

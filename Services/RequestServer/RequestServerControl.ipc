@@ -63,6 +63,10 @@ endpoint RequestServerControl
     // nothing if no chain was captured for it yet. Synchronous so the certificate viewer can ask for it on demand.
     get_certificate(ByteString host, u16 port) => (Optional<Requests::CertificateInfo> certificate)
 
+    // Forgets the NTLS (TLCP) probe results that the curl patch cached on disk, so every host is
+    // probed again on its next connection.
+    clear_ntls_probes() => ()
+
     set_performance_monitor_enabled(bool enabled) =|
 
     estimate_cache_size_accessed_since(UnixDateTime since) => async (Requests::CacheSizes sizes)

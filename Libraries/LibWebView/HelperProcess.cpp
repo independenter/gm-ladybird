@@ -744,6 +744,23 @@ ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_pro
     arguments.append("--cache-path"sv);
     arguments.append(cache_path);
 
+    // The NTLS probe cache must live inside the disk cache directory, which is the only place
+    // the sandbox lets the RequestServer write to. Without a disk cache there is no writable
+    // directory, and the probe cache stays session-only inside libcurl.
+    Optional<ByteString> ntls_cache_path;
+    switch (http_disk_cache_mode) {
+    case HTTPDiskCacheMode::Enabled:
+        ntls_cache_path = LexicalPath { cache_path }.append("Cache"sv).append("NTLSCache.txt"sv).string();
+        break;
+    case HTTPDiskCacheMode::Testing:
+        ntls_cache_path = LexicalPath { cache_path }.append("TestCache"sv).append("NTLSCache.txt"sv).string();
+        break;
+    case HTTPDiskCacheMode::Disabled:
+        break;
+    }
+    if (ntls_cache_path.has_value())
+        arguments.append(ByteString::formatted("--ntls-cache-path={}", *ntls_cache_path));
+
     for (auto const& certificate : request_server_options.certificates)
         arguments.append(ByteString::formatted("--certificate={}", certificate));
 

@@ -153,6 +153,9 @@ public:
     // The certificate chain that the site at the URL presented on its latest TLS connection, its leaf first.
     Optional<Requests::CertificateInfo> certificate_for(BrowsingSession&, URL::URL const&);
 
+    // Makes every RequestServer forget its NTLS (TLCP) probe cache, so hosts are probed again.
+    void clear_ntls_probes();
+
     void disk_cache_settings_changed();
     void dns_settings_changed();
     // Tells each RequestServer whether to ask the Hub about requests that extensions may see.

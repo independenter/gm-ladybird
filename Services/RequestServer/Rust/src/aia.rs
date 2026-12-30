@@ -100,6 +100,11 @@ pub struct AiaCollector {
     /// Whether the last verification refused a certificate, and so failed the handshake.
     pub has_failed_handshake: Cell<bool>,
 
+    /// Whether a certificate of the presented chain matched a user exception. A TLCP server
+    /// presents its signing and encryption certificates as one identity, so once one of them
+    /// is trusted, the rest of the presented chain is accepted as well.
+    pub exception_matched: Cell<bool>,
+
     /// The server's certificate, if the last verification refused it, and why.
     pub rejected_certificate: RefCell<Option<RejectedCertificate>>,
 
@@ -120,6 +125,7 @@ impl AiaCollector {
             is_connecting_to_proxy: Cell::new(false),
             refusal_fails_handshake: Cell::new(false),
             has_failed_handshake: Cell::new(false),
+            exception_matched: Cell::new(false),
             rejected_certificate: RefCell::default(),
             #[cfg(target_os = "macos")]
             chain_for_system_verifier: RefCell::default(),
@@ -381,8 +387,41 @@ fn verification_failure(
 
 /// Returns whether an exception covers all failures. Otherwise records the rejected certificate and its errors for
 /// review. `result` is what the verification of `context` returned.
+fn chain_certificate_is_excepted(context: &VerificationContext<'_>, collector: &AiaCollector) -> bool {
+    let Some(leaf) = context.certificate() else {
+        return false;
+    };
+    let leaf_fingerprint = leaf.fingerprint();
+    if !leaf_fingerprint.is_empty()
+        && crate::certificate_exceptions::has_exception_for(&collector.host, collector.port, &leaf_fingerprint)
+    {
+        return true;
+    }
+    context
+        .untrusted()
+        .iter()
+        .any(|certificate| {
+            let fingerprint = certificate.fingerprint();
+            !fingerprint.is_empty()
+                && crate::certificate_exceptions::has_exception_for(
+                    &collector.host,
+                    collector.port,
+                    &fingerprint,
+                )
+        })
+}
+
 fn apply_certificate_exception(context: &VerificationContext<'_>, result: c_int, collector: &AiaCollector) -> bool {
     collector.clear_rejection();
+
+    // A TLCP server presents its signing and encryption certificates as one identity: once the
+    // user trusted one certificate of this host's presented chain, accept the rest of it too.
+    if collector.exception_matched.get() || chain_certificate_is_excepted(context, collector) {
+        collector.clear_rejection();
+        collector.exception_matched.set(true);
+        context.set_error(X509_V_OK);
+        return true;
+    }
 
     let Some(leaf) = context.certificate() else {
         return false;
@@ -442,10 +481,19 @@ fn apply_certificate_exception(context: &VerificationContext<'_>, result: c_int,
         )
     {
         // curl checks SSL_get_verify_result() after the handshake, which reports the error left on the context.
+        collector.exception_matched.set(true);
         context.set_error(X509_V_OK);
         return true;
     }
 
+    crate::certificate_exceptions::debug_log(&format!(
+        "REJECT host={}:{} fp={fingerprint} errors={:?} details={:?} checks_host_name={}",
+        collector.host,
+        collector.port,
+        failure.errors,
+        failure.details,
+        collector.checks_host_name.get()
+    ));
     collector
         .rejected_certificate
         .replace(Some(failure.into_rejection(fingerprint)));

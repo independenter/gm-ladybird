@@ -11,6 +11,7 @@
 #include <AK/Vector.h>
 #include <LibCore/ArgsParser.h>
 #include <LibCore/CrashHandler.h>
+#include <LibCore/Environment.h>
 #include <LibCore/InheritedHandles.h>
 #include <LibCore/MimeData.h>
 #include <LibCore/Platform/TaskRole.h>
@@ -141,6 +142,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     StringView http_disk_cache_mode;
     StringView resource_map_path;
     StringView cache_path;
+    StringView ntls_cache_path;
     bool wait_for_debugger = false;
     bool disable_sandbox = false;
     bool enable_test_mode = false;
@@ -155,6 +157,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     args_parser.add_option(http_disk_cache_mode, "HTTP disk cache mode", "http-disk-cache-mode", 0, "mode");
     args_parser.add_option(resource_map_path, "Path to JSON file mapping URLs to local files", "resource-map", 0, "path");
     args_parser.add_option(cache_path, "Path to the profile cache", "cache-path", 0, "path");
+    args_parser.add_option(ntls_cache_path, "File where NTLS (TLCP) probe results are cached", "ntls-cache-path", 0, "path");
     args_parser.add_option(wait_for_debugger, "Wait for debugger", "wait-for-debugger");
     args_parser.add_option(disable_sandbox, "Disable process sandboxing", "disable-sandbox");
     args_parser.add_option(enable_test_mode, "Enable test mode", "test-mode");
@@ -190,6 +193,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 #endif
 
     SandboxContext sandbox_context { mach_server_name, certificates, disable_sandbox };
+
+    // The NTLS probe cache in the curl patch reads its file path from the environment,
+    // and so does the handler that clears it.
+    if (!ntls_cache_path.is_empty())
+        MUST(Core::Environment::set("LADYBIRD_NTLS_CACHE_FILE"sv, ntls_cache_path, Core::Environment::Overwrite::Yes));
 
     // FIXME: Update RequestServer to support multiple custom root certificates.
     RequestServerOptions options {

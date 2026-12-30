@@ -52,6 +52,7 @@ add_library(ladybird_impl STATIC
     InputMethodUtils.cpp
     JavaScriptDialog.cpp
     LadybirdButton.cpp
+    Lang.cpp
     LocationEdit.cpp
     Menu.cpp
     NativeTextEditingLineEdit.cpp

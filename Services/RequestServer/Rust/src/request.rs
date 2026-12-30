@@ -482,6 +482,11 @@ pub struct Request {
     easy: Option<Rc<Easy>>,
     easy_is_in_multi: bool,
 
+    // Whether a TLCP probe that failed has already been retried over standard TLS.
+    ntls_probe_retried: bool,
+    // Set by LADYBIRD_NTLS_MODE=off: no TLCP probing, so no fallback retry either.
+    ntls_probe_disabled: bool,
+
     notify_on_cache_miss: bool,
     informed_client_requires_network: bool,
     informed_client_request_started: bool,
@@ -1105,6 +1110,10 @@ impl Request {
                 sampled_upload_bytes: 0,
                 easy: None,
                 easy_is_in_multi: false,
+                ntls_probe_retried: false,
+                ntls_probe_disabled: std::env::var("LADYBIRD_NTLS_MODE")
+                    .map(|mode| mode.eq_ignore_ascii_case("off"))
+                    .unwrap_or(false),
                 notify_on_cache_miss: parameters.notify_on_cache_miss,
                 informed_client_requires_network: false,
                 informed_client_request_started: false,
@@ -2123,6 +2132,24 @@ impl Request {
             self.update_alternative_services();
         }
 
+        // A failed TLCP probe ends with the server sending a fatal alert and closing the TCP
+        // connection, so the standard-TLS attempt cannot reuse it: remember the host and redo the
+        // request, which opens a fresh connection that skips the probe.
+        if self.should_retry_after_failed_ntls_probe(result_code) {
+            self.ntls_probe_retried = true;
+            if let Some(host) = self.url.serialized_host() {
+                ntls_remember_host_as_tls(host.as_bytes());
+            }
+            self.resolved_addresses = None;
+            if let Some(aia_collector) = &self.aia_collector {
+                aia_collector.clear_rejection();
+            }
+            self.free_curl_structs();
+            self.reset_for_retry();
+            self.transition_to_state(State::DnsLookup);
+            return;
+        }
+
         // https://www.rfc-editor.org/rfc/rfc7838#section-2.4
         // Furthermore, if the connection to the alternative service fails or is unresponsive, the client MAY fall back
         // to using the origin or another alternative service.
@@ -2292,6 +2319,37 @@ impl Request {
             UnixDateTime::now(),
             age,
         );
+    }
+
+    /// Whether a transfer that just failed at the TLS handshake may be redone over standard TLS.
+    /// Only named hosts are probed: IP literals change owners, so they keep the list semantics.
+    /// The evidence is the probe cache entry that the curl patch wrote when the server refused
+    /// the TLCP attempt; a certificate that failed verification against a TLCP-speaking server
+    /// records nothing, and the refusal error code itself is reclassified by the AIA collector.
+    fn should_retry_after_failed_ntls_probe(&self, curl_result_code: c_int) -> bool {
+        if self.ntls_probe_retried
+            || self.ntls_probe_disabled
+            || self.proxy.is_some()
+            || self.url.scheme() != "https"
+            || (curl_result_code != CURLE_SSL_CONNECT_ERROR
+                && curl_result_code != CURLE_PEER_FAILED_VERIFICATION)
+        {
+            return false;
+        }
+        let Some(host) = self.url.serialized_host() else {
+            return false;
+        };
+        if host.is_empty() {
+            return false;
+        }
+        // An IP literal is probed on every connection, and its refusal is never recorded in the
+        // cache (IPs change owners), so the retry needs no recorded evidence there.
+        let is_ip_literal = host.contains(':')
+            || host.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.');
+        if is_ip_literal {
+            return true;
+        }
+        ntls_cache_records_tls(&host)
     }
 
     fn should_retry_without_alternative_service(&self, curl_result_code: c_int) -> bool {
@@ -3748,6 +3806,19 @@ impl Request {
         #[cfg(windows)]
         self.set_long_option(CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
 
+        // The native CA store cannot hold non-classical certificates (e.g. the SM2/SM3 ones used by TLCP),
+        // so also honor SSL_CERT_FILE like curl's OpenSSL backend does on other platforms.
+        #[cfg(windows)]
+        if let Some(easy) = &self.easy
+            && let Some(path) = std::env::var_os("SSL_CERT_FILE")
+            && let Some(path) = path.to_str()
+            && let Ok(path) = std::ffi::CString::new(path)
+        {
+            if tls::trust_root_certificates_in(easy, &path) != CURLE_OK {
+                ak::warnln!("Request: Failed to set the trusted root certificates from SSL_CERT_FILE");
+            }
+        }
+
         if !self.configure_certificate_verification() {
             return;
         }
@@ -4886,4 +4957,42 @@ impl Drop for Request {
         // A finished response has closed its entry by now.
         self.close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
     }
+}
+
+/// Tells the NTLS probe cache in the curl patch that `host` is served over standard TLS, so
+/// future connections skip the TLCP probe. IP literals are ignored by the patch; IP address
+/// literals are never cached here either, because they change owners.
+fn ntls_remember_host_as_tls(host: &[u8]) {
+    use std::ffi::CString;
+
+    unsafe extern "C" {
+        fn curl_ntls_remember_tls(hostname: *const std::ffi::c_char);
+    }
+
+    let Ok(hostname) = std::str::from_utf8(host) else {
+        return;
+    };
+    if hostname.is_empty() {
+        return;
+    }
+    let Ok(hostname) = CString::new(hostname) else {
+        return;
+    };
+    // NB: the patch refuses to cache IP literals itself, so recording an IP is a no-op there.
+    unsafe { curl_ntls_remember_tls(hostname.as_ptr()) };
+}
+
+/// Whether the NTLS probe cache records `host` as served over standard TLS, which the curl
+/// patch writes when a server refused its TLCP attempt.
+fn ntls_cache_records_tls(host: &str) -> bool {
+    let Ok(path) = std::env::var("LADYBIRD_NTLS_CACHE_FILE") else {
+        return false;
+    };
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    content.lines().any(|line| {
+        let mut words = line.split('#').next().unwrap_or("").split_whitespace();
+        words.next() == Some(host) && words.next() == Some("tls")
+    })
 }

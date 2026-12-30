@@ -591,6 +591,19 @@ impl request_server_control::Handler for Rc<Server> {
         Ok(control::TrustCertificateResponse)
     }
 
+    fn clear_ntls_probes(
+        &mut self,
+        _message: control::ClearNtlsProbes,
+    ) -> Result<control::ClearNtlsProbesResponse, Misbehavior> {
+        // The curl patch reloads the cache file whenever its timestamp changes, so deleting it
+        // makes every host probed again on its next connection.
+        if let Ok(path) = std::env::var("LADYBIRD_NTLS_CACHE_FILE") {
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(format!("{path}.tmp"));
+        }
+        Ok(control::ClearNtlsProbesResponse)
+    }
+
     fn get_certificate(
         &mut self,
         message: control::GetCertificate,

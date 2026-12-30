@@ -444,6 +444,13 @@ void RequestServerManager::trust_certificate(BrowsingSession& session, BrowsingS
     session.trusted_certificates.append(certificate);
 }
 
+void RequestServerManager::clear_ntls_probes()
+{
+    // Every site-isolated instance keeps its own probe cache file, so all of them forget.
+    for (auto& instance : m_instances)
+        (void)send_sync_to_helper<Messages::RequestServerControl::ClearNtlsProbes>(instance->control_client());
+}
+
 void RequestServerManager::disk_cache_settings_changed()
 {
     auto settings = Application::settings().disk_cache_settings();
