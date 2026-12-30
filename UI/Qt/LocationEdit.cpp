@@ -1470,11 +1470,11 @@ void LocationEdit::set_certificate_is_trusted(bool is_trusted)
     update_location_icon();
 }
 
-void LocationEdit::set_certificate_is_ntls(bool is_ntls)
+void LocationEdit::set_certificate_stack_label(QString const& kind)
 {
-    if (m_certificate_is_ntls.has_value() && *m_certificate_is_ntls == is_ntls)
+    if (m_certificate_stack_label.has_value() && *m_certificate_stack_label == kind)
         return;
-    m_certificate_is_ntls = is_ntls;
+    m_certificate_stack_label = kind;
     update_location_icon();
 }
 
@@ -1537,13 +1537,13 @@ void LocationEdit::update_location_icon()
         m_leading_icon_button->setIconSize({ 16, 16 });
         m_leading_icon_button->setToolTip(m_certificate_is_trusted ? "View site certificate" : "The certificate of this site is not trusted");
 
-        // A small label beside the lock says whether the site was reached over a national (TLCP/NTLS)
-        // connection or an international TLS one.
+        // A small label beside the lock says which stack the site was reached over: the national
+        // TLCP, a post-quantum certificate chain, or a traditional international TLS one.
         auto label_width = 0;
-        if (m_certificate_is_ntls.has_value()) {
-            auto label = *m_certificate_is_ntls
-                ? LadybirdLang::tr("国密", "GM (TLCP)")
-                : LadybirdLang::tr("国际", "Standard");
+        if (m_certificate_stack_label.has_value()) {
+            auto label = *m_certificate_stack_label == "gm"    ? LadybirdLang::tr("国密", "GM (TLCP)")
+                : *m_certificate_stack_label == "pq" ? LadybirdLang::tr("后量子", "Post-quantum")
+                                                     : LadybirdLang::tr("国际", "Standard");
             m_leading_icon_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             m_leading_icon_button->setText(label);
             auto font = m_leading_icon_button->font();
@@ -1557,7 +1557,7 @@ void LocationEdit::update_location_icon()
         }
         // NB: The labelled pill is wider than the icon alone, so the text follows it, as for the
         //     not-secure pill.
-        if (m_certificate_is_ntls.has_value()) {
+        if (m_certificate_stack_label.has_value()) {
             auto width = LOCATION_SITE_SETTINGS_BUTTON_WIDTH + label_width;
             show_indicator(leading_indicator_inset(*this, *m_leading_icon_button) + width + LOCATION_LEADING_ITEM_GAP - LOCATION_TEXT_PADDING);
         } else {

@@ -1305,7 +1305,17 @@ void Tab::refresh_certificate_status()
         if (!certificate.has_value())
             return;
         m_location_edit->set_certificate_is_trusted(certificate->errors == Requests::CertificateError::None);
-        m_location_edit->set_certificate_is_ntls(certificate->is_ntls);
+        // The stack label follows what the connection really negotiated: the national TLCP, a
+        // post-quantum certificate chain, or a traditional international TLS one.
+        ByteString stack_kind;
+        if (certificate->is_ntls)
+            stack_kind = "gm";
+        else if (!certificate->elements.is_empty()
+            && certificate->elements.first().signature_algorithm.contains("mldsa"sv))
+            stack_kind = "pq";
+        else
+            stack_kind = "intl";
+        m_location_edit->set_certificate_stack_label(qstring_from_ak_string(stack_kind));
     });
 }
 

@@ -96,8 +96,9 @@ public:
     Function<void()> on_certificate_requested;
     // Tells whether the certificate of the site whose address is shown is trusted.
     void set_certificate_is_trusted(bool is_trusted);
-    // Tells whether the site whose address is shown was reached over a national (TLCP/NTLS) connection.
-    void set_certificate_is_ntls(bool is_ntls);
+    // Sets the stack label shown beside the lock for the site whose address is shown, e.g. 国密,
+    // 后量子 or 国际; nothing when no connection has been made yet.
+    void set_certificate_stack_label(QString const& label);
     // Asks for the page's zoom controls, shown when the zoom level in the field is clicked.
     Function<void()> on_zoom_requested;
     // Asks for the page's translation menu, shown when the translate button is clicked.
@@ -172,7 +173,7 @@ private:
     bool m_shows_site_settings_button { false };
     bool m_shows_certificate_button { false };
     bool m_certificate_is_trusted { true };
-    Optional<bool> m_certificate_is_ntls;
+    Optional<QString> m_certificate_stack_label;
     bool m_shows_editing_icon { false };
     QPointer<QWidget> m_site_settings_popover;
     QPointer<QMenu> m_context_menu;
