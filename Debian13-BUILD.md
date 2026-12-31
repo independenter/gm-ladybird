@@ -170,6 +170,17 @@ TLS 已从 vcpkg 的 OpenSSL 3.6.5 整体切换为 **Tongsuo 8.5.0**（基于 Op
      （alg-tool 仓库 StdTls.h，需自行提交）。
 - **国密/国际标签**：地址栏锁旁小字显示"国密"/"国际"（来自
   `SSL_get_version()` 的真实协商协议），证书对话框也有"协议"行。
+- **后量子优先（本轮改造）**：curl 补丁不再对回环地址强制 TLCP。默认走
+  标准 TLS 1.3（带 X25519MLKEM768 等混合 PQC 组）；只有 TLCP-only 服务端
+  拒绝（protocol_version 告警 → `CURLE_SSL_CONNECT_ERROR`）才一次性回退
+  NTLS，并把结论记入探测缓存（`<host> gm|tls`）。方向反过来也一样：
+  NTLS 探测失败会记住"该主机用标准 TLS"。RequestServer 侧
+  （`request.rs`）加了 `should_retry_after_refused_tls` 回退重试，与
+  NTLS 探测重试共享一次回退预算（`tls_fallback_retried` /
+  `ntls_probe_retried`），防止 NTLS↔TLS 死循环。强制清单
+  （`LADYBIRD_NTLS_HOSTS`/`LADYBIRD_TLS_HOSTS`）与缓存优先级不变。
+  效果：12443（Ukey 服务，GM/PQ/标准三通道按 ClientHello 分流）现在
+  默认协商后量子通道，不再是国密。
 - 切换后全量重编过 vcpkg 依赖（curl/qtbase 重链），标准 TLS 回归通过。
 
 ### SKF（GM/T 0016）双向认证（已打通）
@@ -222,6 +233,32 @@ TLS 已从 vcpkg 的 OpenSSL 3.6.5 整体切换为 **Tongsuo 8.5.0**（基于 Op
 6. **SKF 签名 blob 与公钥 blob 同款布局**：ECCSIGNATUREBLOB 的 r/s 也是
    64 字节槽**右对齐**（GM/T 0017），取槽尾 32 字节；取前 32 字节读到的
    是零，签名必然无效。
+7. **`add_preference_action` 这类本地 lambda 只收 `StringView`**：传
+   `LadybirdLang::tr()`（返回 `QString`）编译不过，改参数为
+   `QString const&` 即可（`Menu.h` 的 `create_action` 本来就有
+   QString 重载）。
+8. **LibWebView 不能 include UI/Qt 的 `Lang.h`**：WebUI 基类查 UI 语言
+   用的是环境变量 —— UI 进程启动时（`Application::Application`）调
+   `LadybirdLang::publish_language_environment()` 把保存的语言写进
+   `LADYBIRD_UI_LANG`，WebContent 继承后经 `WebUI` 基类注册的
+   `getUiLanguage` 桥接口回给页面（`i18n.js`）。注意
+   `SettingsUI::received_message` 覆盖了基类实现，得先判
+   `handles_common_message()` 再转给基类，否则通用接口收不到消息。
+
+### SKF 的浏览器内配置（本轮新增）
+
+不再需要手工设环境变量。菜单 **编辑 → SKF/Ukey 设置…**（`UI/Qt/SkfSettingsDialog`）
+里选择 SKF 库 (.so)、软 Ukey 数据目录、应用/容器名、PIN 和签发 CA PEM，
+保存到 QSettings（`skf/*` 键）并在启动时导出为 `LADYBIRD_SKF_*` 环境变量
+（已显式设置的进程环境变量优先）。PIN 可以选择不落盘：只对本会话生效。
+
+**站点触发的 PIN 弹窗**：桥接库新导出 `skfbridge_set_pin` /
+`skfbridge_pin_needed`；握手要签名而 PIN 未验证时
+`skfbridge_sign_transcript` 返回失败，RequestServer 检测到后经 IPC
+`prompt_for_skf_pin`（RequestServerControlClient.ipc）让 UI 弹 PIN 框
+（`UI/Qt/main.cpp` 里的 `on_skf_pin_prompt` 钩子，QInputDialog 密码框），
+用户输入后 `skfbridge_set_pin` 验证并重试请求。PIN 错误不落盘、不重试
+第二次弹窗（本次请求直接失败）。
 
 ## 构建结果（2026-12-27）
 
