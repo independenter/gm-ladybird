@@ -19,6 +19,10 @@ QString language();
 
 void set_language(QString const& language);
 
+// Exports the saved language preference to LADYBIRD_UI_LANG so that child processes (WebContent,
+// RequestServer) inherit it; call once at startup.
+void publish_language_environment();
+
 // Whether the UI language is Chinese.
 bool is_chinese();
 

@@ -29,6 +29,16 @@ void set_language(QString const& language)
 {
     QSettings settings(QSettings::IniFormat, QSettings::UserScope, "Ladybird", "Ladybird");
     settings.setValue("ui_lang", language);
+    // Publish the choice to child processes (WebContent, RequestServer): the WebUI pages query
+    // it through the "getUiLanguage" bridge interface to pick their language.
+    setenv("LADYBIRD_UI_LANG", language.toLocal8Bit().constData(), 1);
+}
+
+void publish_language_environment()
+{
+    auto const language = LadybirdLang::language();
+    if (!language.isEmpty())
+        setenv("LADYBIRD_UI_LANG", language.toLocal8Bit().constData(), 1);
 }
 
 bool is_chinese()

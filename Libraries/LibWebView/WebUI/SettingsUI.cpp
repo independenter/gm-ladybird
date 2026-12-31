@@ -60,6 +60,9 @@ void SettingsUI::register_interfaces()
 
 void SettingsUI::received_message(String name, JsonValue data)
 {
+    // Messages for the common interfaces registered by the WebUI base (e.g. getUiLanguage).
+    if (handles_common_message(name))
+        return WebUI::received_message(move(name), move(data));
     if (!has_client())
         return;
     auto json = data.serialized();

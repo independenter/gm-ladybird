@@ -5,6 +5,7 @@
  */
 
 #include <AK/NeverDestroyed.h>
+#include <LibCore/Environment.h>
 #include <LibIPC/ChannelEnd.h>
 #include <LibIPC/Transport.h>
 #include <LibWebView/WebContentClient.h>
@@ -120,6 +121,14 @@ WebUI::WebUI(WebContentClient& client, Web::PageId page_id, NonnullOwnPtr<IPC::T
     , m_page_id(page_id)
     , m_host(move(host))
 {
+    // The about pages ask for the browser's UI language to pick their own texts (i18n.js). The
+    // value is the LADYBIRD_UI_LANG environment variable that the UI process exports at startup.
+    register_interface("getUiLanguage"sv, [this](JsonValue const&) {
+        auto language = Core::Environment::get("LADYBIRD_UI_LANG"sv).value_or(""sv);
+        if (language.is_empty())
+            return;
+        async_send_message("uiLanguage"sv, JsonValue { move(language) });
+    });
 }
 
 WebUI::~WebUI() = default;

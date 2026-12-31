@@ -7,6 +7,9 @@
 #include <AK/AllOf.h>
 #include <AK/Hex.h>
 #include <AK/Utf8View.h>
+
+#include "Lang.h"
+#include "SkfSettingsDialog.h"
 #include <Hub/LaunchArguments.h>
 #include <LibCore/ArgsParser.h>
 #include <LibCore/BrowserVersion.h>
@@ -1019,6 +1022,10 @@ private:
 Application::Application()
 {
     s_the = this;
+    LadybirdLang::publish_language_environment();
+    // Export a saved SKF (GM/T 0016) configuration to the environment before any RequestServer
+    // process is spawned; those env vars decide whether the Ukey bridge loads.
+    SkfSettingsDialog::apply_saved_settings_to_environment();
 }
 
 BackgroundTabLoader& Application::background_tab_loader()

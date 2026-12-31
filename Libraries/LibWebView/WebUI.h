@@ -67,6 +67,9 @@ protected:
     virtual void register_interfaces() { }
     void register_interface(StringView name, Interface);
 
+    // Whether a message name matches one of the common interfaces registered by the base class.
+    bool handles_common_message(StringView name) const { return m_interfaces.contains(name); }
+
     virtual void received_message(String name, JsonValue data) override;
 
 private:

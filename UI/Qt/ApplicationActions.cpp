@@ -12,6 +12,8 @@
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/RequestServerManager.h>
+
+#include "SkfSettingsDialog.h"
 #include <LibWebView/UserAgent.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/Bookmarks.h>
@@ -86,7 +88,7 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
 {
     auto* menu_bar = new QMenuBar();
 
-    auto* file_menu = menu_bar->addMenu("&File");
+    auto* file_menu = menu_bar->addMenu(LadybirdLang::tr("文件", "&File"));
     file_menu->addAction(m_new_tab_action);
     file_menu->addAction(m_new_window_action);
     file_menu->addAction(m_new_private_window_action);
@@ -124,6 +126,7 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         edit_menu->addSeparator();
     }
     edit_menu->addAction(m_open_settings_action);
+    edit_menu->addAction(m_skf_settings_action);
     if (for_browser_window == ForBrowserWindow::Yes) {
         edit_menu->addAction(m_clear_ntls_cache_action);
     }
@@ -151,14 +154,14 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         view_menu->addAction(m_move_focus_action);
         view_menu->addSeparator();
 
-        auto* zoom_menu = view_menu->addMenu("&Zoom");
+        auto* zoom_menu = view_menu->addMenu(LadybirdLang::tr("缩放", "&Zoom"));
         zoom_menu->addAction(m_zoom_in_action);
         zoom_menu->addAction(m_zoom_out_action);
         zoom_menu->addAction(m_reset_zoom_action);
 
         // The translation menu is the active tab's, so it's filled in as it opens.
         if (Application::the().has_translator()) {
-            auto* translation_menu = view_menu->addMenu("&Translation");
+            auto* translation_menu = view_menu->addMenu(LadybirdLang::tr("翻译", "&Translation"));
 
             QObject::connect(translation_menu, &QMenu::aboutToShow, translation_menu, [this, translation_menu]() {
                 if (auto* tab = active_tab())
@@ -169,9 +172,9 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         }
         view_menu->addSeparator();
     }
-    view_menu->addMenu("Color Scheme")->addActions(m_color_scheme_actions->actions());
-    view_menu->addMenu("Contrast")->addActions(m_contrast_actions->actions());
-    view_menu->addMenu("Motion")->addActions(m_motion_actions->actions());
+    view_menu->addMenu(LadybirdLang::tr("配色方案", "Color Scheme"))->addActions(m_color_scheme_actions->actions());
+    view_menu->addMenu(LadybirdLang::tr("对比度", "Contrast"))->addActions(m_contrast_actions->actions());
+    view_menu->addMenu(LadybirdLang::tr("动效", "Motion"))->addActions(m_motion_actions->actions());
     view_menu->addSeparator();
 
     if constexpr (show_menu_bar_option_available())
@@ -185,7 +188,7 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
     } else {
         // The Task Manager needs no browser window, so it can be opened while none is focused, such as right after
         // it was closed.
-        auto* inspect_menu = menu_bar->addMenu("&Inspect");
+        auto* inspect_menu = menu_bar->addMenu(LadybirdLang::tr("检查", "&Inspect"));
         inspect_menu->addAction(m_open_task_manager_action);
     }
     menu_bar->addMenu(help_menu());
@@ -455,6 +458,11 @@ void Application::create_application_actions(PageOptions const& options)
 
     m_open_settings_action = make_action_q(LadybirdLang::tr("设置", "Settings"), [this]() { activate_or_open_tab_with_url(URL::about_settings()); });
 
+    m_skf_settings_action = make_action_q(LadybirdLang::tr("SKF/Ukey 设置…", "SKF/Ukey Settings…"), [this]() {
+        SkfSettingsDialog dialog(active_window_if_any());
+        dialog.exec();
+    });
+
     m_clear_ntls_cache_action = make_action(LadybirdLang::is_chinese()
         ? StringView { "清除国密协议缓存"sv }
         : StringView { "Clear GM Protocol Cache"sv }, [this]() {
@@ -638,7 +646,7 @@ void Application::create_application_actions(PageOptions const& options)
 
 void Application::create_view_actions()
 {
-    auto add_preference_action = [](QActionGroup& group, StringView text, Function<void()> callback) {
+    auto add_preference_action = [](QActionGroup& group, QString const& text, Function<void()> callback) {
         auto* action = create_action(group, text, move(callback));
         action->setCheckable(true);
     };
@@ -652,9 +660,9 @@ void Application::create_view_actions()
     };
 
     m_color_scheme_actions = new QActionGroup(m_application_menu_owner);
-    add_preference_action(*m_color_scheme_actions, "Auto"sv, set_website_color_scheme(WebView::ThemePreference::System));
-    add_preference_action(*m_color_scheme_actions, "Dark"sv, set_website_color_scheme(WebView::ThemePreference::Dark));
-    add_preference_action(*m_color_scheme_actions, "Light"sv, set_website_color_scheme(WebView::ThemePreference::Light));
+    add_preference_action(*m_color_scheme_actions, LadybirdLang::tr("跟随系统", "Auto"), set_website_color_scheme(WebView::ThemePreference::System));
+    add_preference_action(*m_color_scheme_actions, LadybirdLang::tr("深色", "Dark"), set_website_color_scheme(WebView::ThemePreference::Dark));
+    add_preference_action(*m_color_scheme_actions, LadybirdLang::tr("浅色", "Light"), set_website_color_scheme(WebView::ThemePreference::Light));
     update_website_color_scheme_actions();
 
     auto set_contrast = [](Web::CSS::PreferredContrast contrast) {
@@ -662,10 +670,10 @@ void Application::create_view_actions()
     };
 
     m_contrast_actions = new QActionGroup(m_application_menu_owner);
-    add_preference_action(*m_contrast_actions, "Auto"sv, set_contrast(Web::CSS::PreferredContrast::Auto));
-    add_preference_action(*m_contrast_actions, "Less"sv, set_contrast(Web::CSS::PreferredContrast::Less));
-    add_preference_action(*m_contrast_actions, "More"sv, set_contrast(Web::CSS::PreferredContrast::More));
-    add_preference_action(*m_contrast_actions, "No Preference"sv, set_contrast(Web::CSS::PreferredContrast::NoPreference));
+    add_preference_action(*m_contrast_actions, LadybirdLang::tr("跟随系统", "Auto"), set_contrast(Web::CSS::PreferredContrast::Auto));
+    add_preference_action(*m_contrast_actions, LadybirdLang::tr("较少", "Less"), set_contrast(Web::CSS::PreferredContrast::Less));
+    add_preference_action(*m_contrast_actions, LadybirdLang::tr("更多", "More"), set_contrast(Web::CSS::PreferredContrast::More));
+    add_preference_action(*m_contrast_actions, LadybirdLang::tr("无偏好", "No Preference"), set_contrast(Web::CSS::PreferredContrast::NoPreference));
     m_contrast_actions->actions().first()->setChecked(true);
 
     auto set_motion = [](Web::CSS::PreferredMotion motion) {
@@ -673,9 +681,9 @@ void Application::create_view_actions()
     };
 
     m_motion_actions = new QActionGroup(m_application_menu_owner);
-    add_preference_action(*m_motion_actions, "Auto"sv, set_motion(Web::CSS::PreferredMotion::Auto));
-    add_preference_action(*m_motion_actions, "Reduce"sv, set_motion(Web::CSS::PreferredMotion::Reduce));
-    add_preference_action(*m_motion_actions, "No Preference"sv, set_motion(Web::CSS::PreferredMotion::NoPreference));
+    add_preference_action(*m_motion_actions, LadybirdLang::tr("跟随系统", "Auto"), set_motion(Web::CSS::PreferredMotion::Auto));
+    add_preference_action(*m_motion_actions, LadybirdLang::tr("减弱", "Reduce"), set_motion(Web::CSS::PreferredMotion::Reduce));
+    add_preference_action(*m_motion_actions, LadybirdLang::tr("无偏好", "No Preference"), set_motion(Web::CSS::PreferredMotion::NoPreference));
     m_motion_actions->actions().first()->setChecked(true);
 }
 
@@ -708,7 +716,7 @@ void Application::create_debug_actions(PageOptions const& options)
         });
     };
 
-    auto* dump_menu = m_debug_menu->addMenu("Dump");
+    auto* dump_menu = m_debug_menu->addMenu(LadybirdLang::tr("导出调试信息", "Dump"));
     add_menu_action(*dump_menu, "Session History Tree"sv, debug_request("dump-session-history"sv));
     add_menu_action(*dump_menu, "DOM Tree"sv, debug_request("dump-dom-tree"sv));
     add_menu_action(*dump_menu, "Layout Tree"sv, debug_request("dump-layout-tree"sv));
@@ -759,7 +767,7 @@ void Application::create_debug_actions(PageOptions const& options)
     add_menu_action(*m_debug_menu, "Crash Compositor Process"sv, []() { HubConnection::the().async_crash_compositor_process(); });
     m_debug_menu->addSeparator();
 
-    auto* spoof_user_agent_menu = m_debug_menu->addMenu("Spoof User Agent");
+    auto* spoof_user_agent_menu = m_debug_menu->addMenu(LadybirdLang::tr("伪装 User Agent", "Spoof User Agent"));
     auto* user_agent_group = new QActionGroup(spoof_user_agent_menu);
 
     auto add_user_agent = [&](StringView name, StringView user_agent) {
@@ -777,7 +785,7 @@ void Application::create_debug_actions(PageOptions const& options)
     for (auto const& user_agent : WebView::user_agents)
         add_user_agent(user_agent.key, user_agent.value);
 
-    auto* navigator_compatibility_mode_menu = m_debug_menu->addMenu("Navigator Compatibility Mode");
+    auto* navigator_compatibility_mode_menu = m_debug_menu->addMenu(LadybirdLang::tr("Navigator 兼容模式", "Navigator Compatibility Mode"));
     auto* navigator_group = new QActionGroup(navigator_compatibility_mode_menu);
 
     auto add_navigator_compatibility_mode = [&](StringView name, Web::NavigatorCompatibilityMode mode) {
@@ -828,10 +836,10 @@ void Application::create_help_actions()
         }
     };
 
-    m_report_website_issue_action = add_menu_action(*send_feedback_menu, "Report Website Issue…"sv, on_active_view([](auto& view) {
+    m_report_website_issue_action = add_menu_action(*send_feedback_menu, LadybirdLang::tr("报告网站问题…", "Report Website Issue…"), on_active_view([](auto& view) {
         view.report_website_issue();
     }));
-    add_menu_action(*send_feedback_menu, "Report a Bug…"sv, [this, open_feedback_page]() {
+    add_menu_action(*send_feedback_menu, LadybirdLang::tr("报告 Bug…", "Report a Bug…"), [this, open_feedback_page]() {
         open_feedback_page(new_bug_report_url());
     });
     m_review_crash_reports_action = add_menu_action(*send_feedback_menu, StringView {}, [open_feedback_page]() {
@@ -868,7 +876,7 @@ void Application::create_help_actions()
 
     m_help_menu->addSeparator();
 
-    add_menu_action(*m_help_menu, "About " BROWSER_NAME ""sv, [this]() {
+    add_menu_action(*m_help_menu, LadybirdLang::tr("关于 Ladybird", "About " BROWSER_NAME), [this]() {
         activate_or_open_tab_with_url(URL::about_version());
     });
 
@@ -899,7 +907,10 @@ void Application::update_review_crash_reports_action()
 
     // Like the feedback panel, the menu offers the crash reports only while some are waiting.
     auto count = WebView::CrashReportOutbox::the().waiting_report_count();
-    m_review_crash_reports_action->setText(qformatted("Crash Reports ({} to Review)", count));
+    if (LadybirdLang::is_chinese())
+        m_review_crash_reports_action->setText(qformatted("崩溃报告（{} 待查看）", count));
+    else
+        m_review_crash_reports_action->setText(qformatted("Crash Reports ({} to Review)", count));
     m_review_crash_reports_action->setVisible(count > 0);
 }
 
