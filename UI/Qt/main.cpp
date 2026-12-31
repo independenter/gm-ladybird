@@ -18,6 +18,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/HubConnection.h>
+#include "Lang.h"
 #include <UI/Qt/InputMethodModules.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(LADYBIRD_QT_HAVE_POSITIONING)
@@ -26,6 +27,8 @@
 #include <UI/Qt/WebContentView.h>
 
 #include <QCoreApplication>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QFile>
 #include <QFileInfo>
 #include <QStyleHints>
@@ -179,6 +182,23 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         return *exit_status;
 
     Ladybird::ChromeStyle::install_application_style();
+
+    // A TLCP mutual-auth handshake that needs the Ukey PIN prompts here, then RequestServer retries.
+    WebView::Application::the().on_skf_pin_prompt = [&app](URL::URL const& url, Function<void(Optional<ByteString>)> reply) {
+        bool ok = false;
+        auto pin = QInputDialog::getText(
+            app->non_private_window_if_any(),
+            LadybirdLang::tr("Ukey PIN", "Ukey PIN"),
+            LadybirdLang::tr(
+                "站点 {} 需要国密客户端证书签名，请输入 Ukey 的 PIN 码。",
+                "The site {} needs a GM client-certificate signature. Enter the Ukey PIN.")
+                .arg(QString::fromUtf8(url.serialized_host().characters_without_null_termination(), static_cast<qsizetype>(url.serialized_host().length()))),
+            QLineEdit::EchoMode::Password, {}, &ok);
+        if (!ok)
+            return reply({});
+        auto bytes = pin.toUtf8();
+        reply(ByteString { bytes.constData(), static_cast<size_t>(bytes.length()) });
+    };
 
     if (auto const& browser_options = Ladybird::Application::browser_options(); !browser_options.headless_mode.has_value()) {
         Ladybird::SystemAppearance::the().apply_interface_theme(Ladybird::Application::settings().appearance().interface_theme);

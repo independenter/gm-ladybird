@@ -655,7 +655,61 @@ mod skf_bridge {
             );
         }
     }
+    /// 配置完成但 PIN 还没验证：签名必然失败，UI 应该先弹 PIN 框。
+    pub fn pin_needed() -> bool {
+        static FN: OnceLock<Option<unsafe extern "C" fn() -> c_int>> = OnceLock::new();
+        let f = *FN.get_or_init(|| {
+            let name = std::ffi::CString::new("skfbridge_pin_needed").ok()?;
+            // SAFETY: 符号来自已加载的桥接库（RTLD_GLOBAL）。
+            let sym = unsafe { dlsym(core::ptr::null_mut(), name.as_ptr()) };
+            if sym.is_null() {
+                return None;
+            }
+            Some(unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> c_int>(sym) })
+        });
+        let Some(f) = f else { return false };
+        // SAFETY: 桥接库导出的纯查询函数。
+        unsafe { f() == 1 }
+    }
+
+    /// UI 提供的 PIN 交给桥（0 成功；1 PIN 错误可重试；-1 失败）。返回是否已验证。
+    pub fn set_pin(pin: &[u8]) -> bool {
+        type SetPinFn = unsafe extern "C" fn(*const c_char) -> c_int;
+        static FN: OnceLock<Option<SetPinFn>> = OnceLock::new();
+        let f = *FN.get_or_init(|| {
+            let name = std::ffi::CString::new("skfbridge_set_pin").ok()?;
+            // SAFETY: 符号来自已加载的桥接库（RTLD_GLOBAL）。
+            let sym = unsafe { dlsym(core::ptr::null_mut(), name.as_ptr()) };
+            if sym.is_null() {
+                return None;
+            }
+            Some(unsafe { std::mem::transmute::<*mut c_void, SetPinFn>(sym) })
+        });
+        let Some(f) = f else { return false };
+        // NB: 必须 CString —— as_bytes() 不带 \0，会把相邻堆内存拼进 PIN。
+        let Ok(pin_c) = std::ffi::CString::new(pin.to_vec()) else { return false };
+        // SAFETY: 桥接库导出的 PIN 验证函数。
+        unsafe { f(pin_c.as_ptr()) == 0 }
+    }
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use skf_bridge as skf_bridge_mod;
+
+/// 配置完成但 PIN 未验证时为 true：站点触发签名时需要先弹 PIN 框。
+pub fn skf_pin_needed() -> bool {
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    return skf_bridge_mod::pin_needed() && skf_bridge_mod::enabled();
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    return false;
+}
+
+/// 把 UI 提供的 PIN 交给桥；返回是否验证成功（成功后请求重试）。
+pub fn skf_set_pin(pin: &[u8]) -> bool {
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    return skf_bridge_mod::set_pin(pin);
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let _ = pin;
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    return false;
+}

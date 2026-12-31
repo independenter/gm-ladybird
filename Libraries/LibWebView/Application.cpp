@@ -4023,6 +4023,12 @@ void Application::configure_request_server_control_client(Requests::RequestContr
         prompt_for_credentials(*view, session.release_nonnull(), partition_context->top_level_site, url, realm, move(reply));
     };
 
+    control_client.on_prompt_for_skf_pin = [request_server_id]([[maybe_unused]] int client_id, URL::URL const& url, IPC::Reply<Optional<ByteString>> reply) {
+        if (!the().on_skf_pin_prompt)
+            return reply({});
+        the().on_skf_pin_prompt(url, move(reply));
+    };
+
     control_client.on_store_url_credentials = [session_of_client](int client_id, URL::URL const& url, Optional<HTTP::Cookie::PartitionContext> const& partition_context, ByteString const& realm) {
         auto session = session_of_client(client_id);
         auto top_level_site = authentication_partition(partition_context);

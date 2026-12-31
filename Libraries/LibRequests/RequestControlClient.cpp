@@ -130,6 +130,13 @@ void RequestControlClient::prompt_for_credentials(int client_id, u64 page_id, UR
     on_prompt_for_credentials(client_id, page_id, url, partition_context, realm, move(reply));
 }
 
+void RequestControlClient::prompt_for_skf_pin(int client_id, URL::URL url, IPC::Reply<Optional<ByteString>> reply)
+{
+    if (!on_prompt_for_skf_pin)
+        return reply({});
+    on_prompt_for_skf_pin(client_id, url, move(reply));
+}
+
 void RequestControlClient::store_url_credentials(int client_id, URL::URL url, Optional<HTTP::Cookie::PartitionContext> partition_context, ByteString realm)
 {
     if (on_store_url_credentials)

@@ -29,6 +29,7 @@ add_library(ladybird_impl STATIC
     BrowserWindow.cpp
     CardDialog.cpp
     CertificateDialog.cpp
+    SkfSettingsDialog.cpp
     ChromeStyle.cpp
     CompositorLayersWindow.cpp
     ContextMenus.cpp

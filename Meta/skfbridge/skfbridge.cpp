@@ -60,10 +60,13 @@ constexpr size_t ERR_BUFSZ = 512;
 
 uk::SkfApi g_api;
 HCONTAINER g_container = nullptr;
+HAPPLICATION g_application = nullptr;   // 保持打开，延迟验证 PIN 时要用
 std::string g_chain_pem;                      // PEM 化的客户端证书（签名证书在前）
 std::string g_enc_pem;                        // PEM 化的容器加密证书 (TLCP enc 口)
 bool g_configured = false;
 bool g_attached_failed = false;
+bool g_pin_verified = false;      // 用户 PIN 已在本次会话验证
+std::string g_pending_pin;        // 握手失败后由 UI 提供的 PIN，等待下次签名前验证
 X509* g_leaf_x509 = nullptr;      // 签名证书 (双向认证时出示)
 EVP_PKEY* g_skf_pkey = nullptr;   // 桥接签名私钥 (公钥 + SKF 签名回调)
 unsigned char g_pub_blob[4 + ECC_MAX_XCOORDINATE_LEN * 2];  // ECCPUBLICKEYBLOB
@@ -297,7 +300,10 @@ int skfbridge_configure(char const* lib_path, char const* store_dir, char const*
         ULONG rc = g_api.VerifyPIN(application, SKF_USER_PIN_TYPE, const_cast<LPSTR>(pin), &retry);
         if (rc != SAR_OK && rc != SAR_USER_ALREADY_LOGGED_IN)
             return fail("SKF_VerifyPIN 失败: " + uk::sarDescribe(rc));
+        g_pin_verified = true;
     }
+
+    g_application = application;
 
     char cont_buffer[4096];
     ULONG cont_len = sizeof(cont_buffer);
@@ -315,6 +321,10 @@ int skfbridge_configure(char const* lib_path, char const* store_dir, char const*
     }
 
     // 导出签名证书（双向认证时出示的那张）。
+    // NB: 精简版 SKF 库可能缺这些符号（UK_BIND 只记录 missing 不失败），判空防呆，
+    // 否则空指针调用直接段错误。
+    if (!g_api.ExportCertificate)
+        return fail("SKF_ExportCertificate 不可用 (库缺少该符号?)");
     ULONG cert_len = 0;
     if (g_api.ExportCertificate(g_container, TRUE, nullptr, &cert_len) != SAR_OK || cert_len == 0)
         return fail("SKF_ExportCertificate(签名) 失败: 无法取得长度");
@@ -336,6 +346,8 @@ int skfbridge_configure(char const* lib_path, char const* store_dir, char const*
     }
 
     g_pub_blob_len = sizeof(g_pub_blob);
+    if (!g_api.ExportPublicKey)
+        return fail("SKF_ExportPublicKey 不可用 (库缺少该符号?)");
     if (g_api.ExportPublicKey(g_container, TRUE, g_pub_blob, &g_pub_blob_len) != SAR_OK)
         return fail("SKF_ExportPublicKey(签名) 失败");
 
@@ -490,6 +502,23 @@ int skfbridge_sign_transcript(unsigned char const* data, size_t len,
     if (!g_configured || !data || !len || !sig || !siglen || !g_api.ECCSignData)
         return 0;
 
+    // PIN 尚未验证时，先试 UI 提供的 PIN；还不行就标记 pin_needed 并放弃本次签名。
+    if (!g_pin_verified && g_api.VerifyPIN && g_application) {
+        if (!g_pending_pin.empty()) {
+            ULONG retry = 0;
+            ULONG rc = g_api.VerifyPIN(g_application, SKF_USER_PIN_TYPE,
+                                       const_cast<LPSTR>(g_pending_pin.c_str()), &retry);
+            if (rc == SAR_OK || rc == SAR_USER_ALREADY_LOGGED_IN) {
+                g_pin_verified = true;
+                g_pending_pin.clear();
+            } else {
+                g_pending_pin.clear();
+            }
+        }
+    }
+    if (!g_pin_verified)
+        return 0;
+
     // SM2 曲线参数 + 基点（只用标准 sm2p256v1, 不依赖证书解析）。
     EC_KEY* ec = EC_KEY_new_by_curve_name(NID_sm2);
     if (!ec)
@@ -582,6 +611,32 @@ int skfbridge_sign_transcript(unsigned char const* data, size_t len,
         return 0;
     *siglen = static_cast<unsigned int>(der_len);
     return 1;
+}
+
+// UI 侧在站点触发签名失败后弹 PIN 框，把 PIN 交给桥；下一次签名前验证。0 = 成功。
+int skfbridge_set_pin(char const* pin)
+{
+    if (!g_configured || !pin)
+        return -1;
+    g_pending_pin = pin;
+    if (!g_pin_verified && g_api.VerifyPIN && g_application) {
+        ULONG retry = 0;
+        ULONG rc = g_api.VerifyPIN(g_application, SKF_USER_PIN_TYPE, const_cast<LPSTR>(pin), &retry);
+        if (rc == SAR_OK || rc == SAR_USER_ALREADY_LOGGED_IN) {
+            g_pin_verified = true;
+            g_pending_pin.clear();
+            return 0;
+        }
+        g_pending_pin.clear();
+        return rc == (ULONG)-1 ? -1 : 1;  // 1 = PIN 错误，可重试
+    }
+    return 0;
+}
+
+// 配置完成但 PIN 还没验证时为 1：签名必然失败，UI 应先提示。
+int skfbridge_pin_needed()
+{
+    return (g_configured && !g_pin_verified) ? 1 : 0;
 }
 
 }  // extern "C"

@@ -477,6 +477,9 @@ public:
 
     Function<void()> on_compositor_process_death;
 
+    // The UI process shows a dialog and calls the callback with the PIN (nothing when cancelled).
+    Function<void(URL::URL const&, Function<void(Optional<ByteString>)>)> on_skf_pin_prompt;
+
     virtual Optional<ViewImplementation&> active_web_view() const { return {}; }
     // Whether a UI puts the tabs in its windows and reports them to the Hub. Without one, each tab is a window of its own.
     virtual bool ui_places_tabs_in_windows() const { return false; }

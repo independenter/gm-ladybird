@@ -473,6 +473,7 @@ private:
 
     QAction* m_open_file_action { nullptr };
     QAction* m_open_settings_action { nullptr };
+    QAction* m_skf_settings_action { nullptr };
     QAction* m_clear_ntls_cache_action { nullptr };
     QAction* m_ui_language_chinese_action { nullptr };
     QAction* m_ui_language_english_action { nullptr };
