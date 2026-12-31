@@ -466,6 +466,9 @@ endpoint HubClient
     media_session_update(Optional<Web::MediaSession::MediaSessionState> state) =|
     geolocation_start() =|
     geolocation_request_position() => async (Hub::GeolocationResult result)
+    // A TLCP mutual-auth handshake needs the Ukey PIN to sign its CertificateVerify; the UI shows
+    // a password dialog. Nothing means the user cancelled and the request fails.
+    prompt_skf_pin(URL::URL url) => async (Optional<ByteString> pin)
     geolocation_start_watching(u64 id) =|
     geolocation_stop_watching(u64 id) =|
     translator_detect_language(Web::TranslationLanguageSample sample) => async (Optional<String> language)

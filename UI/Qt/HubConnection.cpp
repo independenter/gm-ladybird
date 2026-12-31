@@ -23,7 +23,10 @@
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/RemoteView.h>
 #include <UI/Qt/SessionStore.h>
+#include <QInputDialog>
 #include <UI/Qt/StringUtils.h>
+
+#include "Lang.h"
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/WebContentView.h>
 #include <UI/Qt/WebUIPage.h>
@@ -641,6 +644,26 @@ void HubConnection::extension_popup_close(u64 view_id)
 void HubConnection::extension_install_prompt(Hub::ExtensionInstallPrompt prompt, IPC::Reply<bool> reply)
 {
     show_extension_install_prompt(prompt, move(reply));
+}
+
+// A TLCP mutual-auth handshake needs the Ukey PIN; the answer goes back to the Hub and the
+// request retries. Nothing means cancelled.
+void HubConnection::prompt_skf_pin(URL::URL url, IPC::Reply<Optional<ByteString>> reply)
+{
+    bool accepted = false;
+    auto host = url.serialized_host();
+    auto pin = QInputDialog::getText(
+        Application::the().active_window_if_any(),
+        LadybirdLang::tr("Ukey PIN", "Ukey PIN"),
+        LadybirdLang::tr(
+            "站点 {} 需要国密客户端证书签名，请输入 Ukey 的 PIN 码。",
+            "The site {} needs a GM client-certificate signature. Enter the Ukey PIN.")
+            .arg(qstring_from_ak_string(host)),
+        QLineEdit::EchoMode::Password, {}, &accepted);
+    if (!accepted)
+        return reply({});
+    auto bytes = pin.toUtf8();
+    reply(ByteString { bytes.constData(), static_cast<size_t>(bytes.length()) });
 }
 
 void HubConnection::extension_permission_prompt(Hub::ExtensionPermissionPrompt prompt, IPC::Reply<bool> reply)

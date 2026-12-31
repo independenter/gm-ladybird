@@ -95,6 +95,7 @@ private:
     virtual void media_session_update(Optional<Web::MediaSession::MediaSessionState>) override;
     virtual void geolocation_start() override;
     virtual void geolocation_request_position(IPC::Reply<Hub::GeolocationResult> reply) override;
+    virtual void prompt_skf_pin(URL::URL url, IPC::Reply<Optional<ByteString>> reply) override;
     virtual void geolocation_start_watching(u64 id) override;
     virtual void geolocation_stop_watching(u64 id) override;
     virtual void translator_detect_language(Web::TranslationLanguageSample sample, IPC::Reply<Optional<String>> reply) override;

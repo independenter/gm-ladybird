@@ -185,6 +185,18 @@ void Application::extensions_did_change()
     send_extension_shortcuts_to_ui();
 }
 
+// The UI process owns dialogs; a TLCP mutual-auth handshake asks it for the Ukey PIN over the
+// HubClient connection. Without a UI (headless) the request fails with no PIN.
+void Application::prompt_for_skf_pin(URL::URL const& url, Function<void(Optional<ByteString>)> reply)
+{
+    auto* ui = ConnectionFromUI::the();
+    if (!ui)
+        return reply({});
+    FFI::async_prompt_skf_pin(ui->service(), url, [reply = move(reply)](IPC::ReplyOr<Optional<ByteString>> pin) mutable {
+        reply(pin.value_or({}));
+    });
+}
+
 void Application::show_extension_install_prompt(WebView::ExtensionInstallPrompt const& prompt)
 {
     auto* ui = ConnectionFromUI::the();

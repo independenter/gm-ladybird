@@ -103,6 +103,7 @@ private:
     void send_extension_actions_to_ui();
     void send_extension_shortcuts_to_ui();
     virtual void show_extension_install_prompt(WebView::ExtensionInstallPrompt const&) override;
+    virtual void prompt_for_skf_pin(URL::URL const&, Function<void(Optional<ByteString>)> reply) override;
     virtual void show_extension_permission_prompt(WebView::ExtensionPermissionPrompt const&) override;
     virtual void close_extension_permission_prompt(u64 request_id) override;
     virtual void show_extension_notice(String const& title, String const& text) override;
