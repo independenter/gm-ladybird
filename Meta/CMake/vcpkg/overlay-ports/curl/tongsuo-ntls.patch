@@ -2,17 +2,18 @@ diff --git a/lib/libcurl.def b/lib/libcurl.def
 index 803f372..3fe2d2e 100644
 --- a/lib/libcurl.def
 +++ b/lib/libcurl.def
-@@ -99,3 +99,5 @@ curl_ws_meta
+@@ -99,3 +99,6 @@ curl_ws_meta
  curl_ws_recv
  curl_ws_send
  curl_ws_start_frame
 +curl_ntls_remember_tls
 +curl_ntls_ip_probe_allow
++curl_ntls_host_refused_tls
 diff --git a/lib/vtls/openssl.c b/lib/vtls/openssl.c
 index 9e024ad..37b6272 100644
 --- a/lib/vtls/openssl.c
 +++ b/lib/vtls/openssl.c
-@@ -57,7 +57,359 @@
+@@ -57,7 +57,396 @@
  #endif
  
  #include <openssl/rand.h>
@@ -30,7 +31,8 @@ index 9e024ad..37b6272 100644
 +   TLS_client_method() context and remembers the result in an on-disk cache
 +   so later connections skip the failing attempt. IP literals are never
 +   cached (they change owners); loopback hosts and hosts listed in
-+   LADYBIRD_NTLS_HOSTS always use NTLS. */
++   LADYBIRD_NTLS_HOSTS always use NTLS; everything else tries plain TLS 1.3 (post-quantum)
++   first and falls back to NTLS once when the server refuses it. */
 +
 +#include <sys/stat.h>
 +#include <time.h>
@@ -289,6 +291,40 @@ index 9e024ad..37b6272 100644
 +  }
 +}
 +
++/* Hosts whose plain TLS 1.3 hello a server refused: the retry, and later connections, go
++   over NTLS. In-memory only, so it covers IP literals too; named hosts additionally land in
++   the on-disk cache through ntls_cache_put. */
++static struct { char *hostname; } ntls_force[NTLS_CACHE_MAX];
++static size_t ntls_force_len;
++
++static bool ntls_host_is_forced_ntls(const char *hostname)
++{
++  size_t i;
++  for(i = 0; i < ntls_force_len; ++i) {
++    if(!strcmp(ntls_force[i].hostname, hostname))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++static void ntls_force_ntls_add(const char *hostname)
++{
++  if(!hostname || ntls_host_is_forced_ntls(hostname))
++    return;
++  if(ntls_force_len < NTLS_CACHE_MAX) {
++    ntls_force[ntls_force_len].hostname = curlx_strdup(hostname);
++    ntls_force_len++;
++  }
++  ntls_cache_put(hostname, TRUE, FALSE);
++  /* A refusal may have paused the host; the NTLS retry must not be throttled by it. */
++  curl_ntls_ip_probe_allow(hostname);
++}
++
++CURL_EXTERN void curl_ntls_host_refused_tls(const char *hostname)
++{
++  ntls_force_ntls_add(hostname);
++}
++
 +static bool ossl_in_ntls_list(const char *hostname)
 +{
 +  static bool cached;
@@ -348,25 +384,27 @@ index 9e024ad..37b6272 100644
 +  return listed;
 +}
 +
++/* Whether a host that is not on one of the env lists wants the NTLS handshake. Post-quantum
++   first: the default is a plain TLS 1.3 hello, which reaches the PQC channel of servers that
++   dispatch by sniffing the ClientHello; a TLCP-only server refuses it, RequestServer retries
++   once over NTLS, and the verdict lands in ntls_force_ntls (and the on-disk cache for named
++   hosts). LADYBIRD_NTLS_HOSTS still pins a host to TLCP, LADYBIRD_TLS_HOSTS to plain TLS. */
 +static bool ossl_wants_ntls(const char *hostname)
 +{
 +  bool gm;
 +  if(!hostname)
 +    return FALSE;
++  if(ossl_in_ntls_list(hostname))
++    return TRUE;
 +  if(ossl_in_tls_list(hostname))
 +    return FALSE;
-+  if(!strcmp(hostname, "localhost") || !strcmp(hostname, "127.0.0.1") ||
-+     !strcmp(hostname, "::1"))
-+    return TRUE;
-+  if(ossl_in_ntls_list(hostname))
++  if(ntls_host_is_forced_ntls(hostname))
 +    return TRUE;
 +  if(ntls_probe_is_paused(hostname))
 +    return FALSE;                    /* recently failed: do not hammer the server */
-+  /* IP literals are probed too, but their result is never cached: IPs change owners, and a
-+     cached verdict could outlive the server that earned it. Loopback above is always NTLS. */
 +  if(ntls_cache_get(hostname, &gm))
 +    return gm;
-+  return TRUE;                       /* unknown host: probe TLCP first */
++  return FALSE;                      /* unknown host: standard TLS 1.3 (post-quantum) first */
 +}
 +#endif
  #ifndef OPENSSL_NO_DSA
@@ -440,7 +478,7 @@ index 9e024ad..37b6272 100644
    {
      const char *ciphers13 = conn_config->cipher_list13;
      if(ciphers13 &&
-@@ -4326,6 +4708,21 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
+@@ -4326,6 +4708,29 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
                connssl->peer.origin->hostname, connssl->peer.origin->port);
        }
  
@@ -448,14 +486,22 @@ index 9e024ad..37b6272 100644
 +      /* A refusal to speak TLCP is a protocol-level failure: remember the host so the retried
 +         connection, and later ones, speak standard TLS directly. A certificate that failed
 +         verification means the server DID speak TLCP, and must not be remembered as TLS. */
-+      if(octx->ntls_probe) {
++      {
 +        const char *hostname = connssl->peer.peer ?
 +          connssl->peer.peer->hostname : connssl->peer.origin->hostname;
-+        if(result == CURLE_SSL_CONNECT_ERROR)
-+          ntls_cache_put(hostname, FALSE, FALSE);
-+        /* A refused TLCP attempt, or a certificate the user has not trusted yet: pause probing
-+           this host so national appliances are not hammered with aborted handshakes. */
-+        ntls_mark_probe_failed(hostname);
++        if(octx->ntls_probe) {
++          if(result == CURLE_SSL_CONNECT_ERROR)
++            ntls_cache_put(hostname, FALSE, FALSE);
++          /* A refused TLCP attempt, or a certificate the user has not trusted yet: pause probing
++             this host so national appliances are not hammered with aborted handshakes. */
++          ntls_mark_probe_failed(hostname);
++        }
++        else if(result == CURLE_SSL_CONNECT_ERROR && hostname) {
++          /* The server did not take the plain TLS 1.3 hello (a TLCP-only endpoint answers with
++             a protocol-version alert and closes): remember it and let RequestServer retry once
++             over NTLS. Certificate-refusal errors keep their own path. */
++          ntls_force_ntls_add(hostname);
++        }
 +      }
 +#endif
 +

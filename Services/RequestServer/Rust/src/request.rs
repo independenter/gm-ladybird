@@ -486,6 +486,13 @@ pub struct Request {
     ntls_probe_retried: bool,
     // Set by LADYBIRD_NTLS_MODE=off: no TLCP probing, so no fallback retry either.
     ntls_probe_disabled: bool,
+    // Whether a refused plain-TLS hello has already been retried over NTLS (post-quantum first
+    // runs the default direction; these two flags share one fallback per request).
+    tls_fallback_retried: bool,
+    // Whether the SKF (GM/T 0016) PIN prompt was already shown for this request, and the curl
+    // result it failed with while waiting for it.
+    skf_pin_prompted: bool,
+    skf_pin_result_code: c_int,
 
     notify_on_cache_miss: bool,
     informed_client_requires_network: bool,
@@ -1114,6 +1121,9 @@ impl Request {
                 ntls_probe_disabled: std::env::var("LADYBIRD_NTLS_MODE")
                     .map(|mode| mode.eq_ignore_ascii_case("off"))
                     .unwrap_or(false),
+                tls_fallback_retried: false,
+                skf_pin_prompted: false,
+                skf_pin_result_code: CURLE_OK,
                 notify_on_cache_miss: parameters.notify_on_cache_miss,
                 informed_client_requires_network: false,
                 informed_client_request_started: false,
@@ -2132,6 +2142,52 @@ impl Request {
             self.update_alternative_services();
         }
 
+        // The Ukey needs its PIN before the bridge can sign a CertificateVerify. The signature
+        // fails the handshake, so the request prompts and, once the user answers, is redone.
+        if result_code == CURLE_SSL_CONNECT_ERROR
+            && !self.skf_pin_prompted
+            && self.url.scheme() == "https"
+            && tls::skf_pin_needed()
+            && self.server.has_control_connection()
+        {
+            self.skf_pin_prompted = true;
+            self.skf_pin_result_code = result_code;
+            let on_pin = self.on_skf_pin_entered();
+            if self
+                .server
+                .control
+                .call_local(
+                    request_server_control_client::messages::PromptForSkfPin {
+                        client_id: self.client.id,
+                        url: self.wire_url.clone(),
+                    },
+                    move |response| on_pin(response.ok().and_then(|reply| reply.pin)),
+                )
+                .is_ok()
+            {
+                return;
+            }
+            self.skf_pin_prompted = false;
+        }
+
+        // Post-quantum first: a server that refused the plain TLS 1.3 hello (a TLCP-only
+        // endpoint answers with a protocol-version alert and closes) is retried once over
+        // NTLS. The curl patch remembers the verdict; IP literals live in its in-memory set.
+        if self.should_retry_after_refused_tls(result_code) {
+            self.tls_fallback_retried = true;
+            if let Some(host) = self.url.serialized_host() {
+                ntls_mark_host_refused_tls(host.as_bytes());
+            }
+            self.resolved_addresses = None;
+            if let Some(aia_collector) = &self.aia_collector {
+                aia_collector.clear_rejection();
+            }
+            self.free_curl_structs();
+            self.reset_for_retry();
+            self.transition_to_state(State::DnsLookup);
+            return;
+        }
+
         // A failed TLCP probe ends with the server sending a fatal alert and closing the TCP
         // connection, so the standard-TLS attempt cannot reuse it: remember the host and redo the
         // request, which opens a fresh connection that skips the probe.
@@ -2321,6 +2377,22 @@ impl Request {
         );
     }
 
+    /// Whether a transfer that just failed at the TLS handshake may be redone over NTLS
+    /// (the plain TLS 1.3 hello was refused by a TLCP-only endpoint). One fallback per
+    /// request: `ntls_probe_retried` shares the budget so the two directions cannot loop.
+    fn should_retry_after_refused_tls(&self, curl_result_code: c_int) -> bool {
+        if self.tls_fallback_retried
+            || self.ntls_probe_retried
+            || self.ntls_probe_disabled
+            || self.proxy.is_some()
+            || self.url.scheme() != "https"
+            || curl_result_code != CURLE_SSL_CONNECT_ERROR
+        {
+            return false;
+        }
+        self.url.serialized_host().is_some_and(|host| !host.is_empty())
+    }
+
     /// Whether a transfer that just failed at the TLS handshake may be redone over standard TLS.
     /// Only named hosts are probed: IP literals change owners, so they keep the list semantics.
     /// The evidence is the probe cache entry that the curl patch wrote when the server refused
@@ -2328,6 +2400,7 @@ impl Request {
     /// records nothing, and the refusal error code itself is reclassified by the AIA collector.
     fn should_retry_after_failed_ntls_probe(&self, curl_result_code: c_int) -> bool {
         if self.ntls_probe_retried
+            || self.tls_fallback_retried
             || self.ntls_probe_disabled
             || self.proxy.is_some()
             || self.url.scheme() != "https"
@@ -3036,6 +3109,32 @@ impl Request {
         self.web_request_client_headers
             .as_ref()
             .unwrap_or(&self.response_headers)
+    }
+
+    fn on_skf_pin_entered(&self) -> impl FnOnce(Option<ByteString>) + use<> {
+        let this = self.this.clone();
+        move |pin| {
+            let Some(request) = this.upgrade() else { return };
+            request.borrow_mut().notify_skf_pin_entered(pin);
+        }
+    }
+
+    fn notify_skf_pin_entered(&mut self, pin: Option<ByteString>) {
+        let retry = pin
+            .map(|pin| tls::skf_set_pin(&pin.0))
+            .unwrap_or(false);
+        if !retry {
+            // Cancelled or a wrong PIN: finish the request with the original failure.
+            let result_code = self.skf_pin_result_code;
+            return self.handle_fetch_complete(result_code);
+        }
+        self.resolved_addresses = None;
+        if let Some(aia_collector) = &self.aia_collector {
+            aia_collector.clear_rejection();
+        }
+        self.free_curl_structs();
+        self.reset_for_retry();
+        self.transition_to_state(State::DnsLookup);
     }
 
     fn on_web_request_decision(&self, web_request_id: u64) -> impl FnOnce(WebRequestDecision) + use<> {
@@ -4957,6 +5056,27 @@ impl Drop for Request {
         // A finished response has closed its entry by now.
         self.close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
     }
+}
+
+/// Tells the curl patch that `host` refused its plain TLS 1.3 hello, so the retried connection
+/// — and later ones in this process — go over NTLS. The patch keeps IP literals in memory only.
+fn ntls_mark_host_refused_tls(host: &[u8]) {
+    use std::ffi::CString;
+
+    unsafe extern "C" {
+        fn curl_ntls_host_refused_tls(hostname: *const std::ffi::c_char);
+    }
+
+    let Ok(hostname) = std::str::from_utf8(host) else {
+        return;
+    };
+    if hostname.is_empty() {
+        return;
+    }
+    let Ok(hostname) = CString::new(hostname) else {
+        return;
+    };
+    unsafe { curl_ntls_host_refused_tls(hostname.as_ptr()) };
 }
 
 /// Tells the NTLS probe cache in the curl patch that `host` is served over standard TLS, so
