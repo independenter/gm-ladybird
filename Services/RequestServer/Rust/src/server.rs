@@ -613,7 +613,7 @@ impl request_server_control::Handler for Rc<Server> {
         use crate::openssl::Certificate;
 
         let host = String::from_utf8_lossy(&message.host.0).into_owned();
-        let certificate = certificate_store::chain_for(&host, message.port).map(|(chain, errors, is_ntls)| Requests_CertificateInfo {
+        let certificate = certificate_store::chain_for(&host, message.port).map(|(chain, errors, is_ntls, negotiated_group)| Requests_CertificateInfo {
             host: ByteString(host.into_bytes()),
             port: message.port,
             errors,
@@ -640,6 +640,7 @@ impl request_server_control::Handler for Rc<Server> {
                     })
                 })
                 .collect(),
+            negotiated_group: ByteString(negotiated_group.into_bytes()),
         });
         Ok(control::GetCertificateResponse { certificate })
     }

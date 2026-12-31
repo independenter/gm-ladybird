@@ -1310,8 +1310,9 @@ void Tab::refresh_certificate_status()
         ByteString stack_kind;
         if (certificate->is_ntls)
             stack_kind = "gm";
-        else if (!certificate->elements.is_empty()
-            && certificate->elements.first().signature_algorithm.contains("mldsa"sv))
+        else if ((!certificate->elements.is_empty()
+                     && certificate->elements.first().signature_algorithm.contains("mldsa"sv, CaseSensitivity::CaseInsensitive))
+            || certificate->negotiated_group.contains("mlkem"sv, CaseSensitivity::CaseInsensitive))
             stack_kind = "pq";
         else
             stack_kind = "intl";

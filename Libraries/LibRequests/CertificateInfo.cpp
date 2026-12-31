@@ -59,6 +59,7 @@ ErrorOr<void> encode(Encoder& encoder, Requests::CertificateInfo const& certific
     TRY(encoder.encode(certificate.errors));
     TRY(encoder.encode(certificate.is_ntls));
     TRY(encoder.encode(certificate.elements));
+    TRY(encoder.encode(certificate.negotiated_group));
     return {};
 }
 
@@ -70,6 +71,7 @@ ErrorOr<Requests::CertificateInfo> decode(Decoder& decoder)
     auto errors = TRY(decoder.decode<Requests::CertificateError>());
     auto is_ntls = TRY(decoder.decode<bool>());
     auto elements = TRY(decoder.decode<Vector<Requests::CertificateChainElement>>());
+    auto negotiated_group = TRY(decoder.decode<ByteString>());
 
     return Requests::CertificateInfo {
         .host = move(host),
@@ -77,6 +79,7 @@ ErrorOr<Requests::CertificateInfo> decode(Decoder& decoder)
         .errors = errors,
         .is_ntls = is_ntls,
         .elements = move(elements),
+        .negotiated_group = move(negotiated_group),
     };
 }
 

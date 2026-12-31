@@ -35,6 +35,8 @@ struct CertificateInfo {
     CertificateError errors { CertificateError::None };
     bool is_ntls { false };
     Vector<CertificateChainElement> elements;
+    // The negotiated key-exchange group ("x25519mlkem768" and friends name a post-quantum one).
+    ByteString negotiated_group;
 };
 
 }

@@ -18,6 +18,7 @@ struct CapturedChain {
     certificates: Vec<Vec<u8>>,
     errors: Requests_CertificateError,
     is_ntls: bool,
+    negotiated_group: String,
 }
 
 // NB: Only the service's one thread touches this map, but the locks exist to make the static sound.
@@ -38,17 +39,18 @@ pub fn store_chain(
     certificates: Vec<Vec<u8>>,
     errors: Requests_CertificateError,
     is_ntls: bool,
+    negotiated_group: &str,
 ) {
     if certificates.is_empty() {
         return;
     }
-    chains().insert(key(host, port), CapturedChain { certificates, errors, is_ntls });
+    chains().insert(key(host, port), CapturedChain { certificates, errors, is_ntls, negotiated_group: negotiated_group.to_owned() });
 }
 
 /// The chain that the site at host:port presented last, its leaf first, why it was not trusted, and whether
 /// the connection was a TLCP/NTLS one.
-pub fn chain_for(host: &str, port: u16) -> Option<(Vec<Vec<u8>>, Requests_CertificateError, bool)> {
+pub fn chain_for(host: &str, port: u16) -> Option<(Vec<Vec<u8>>, Requests_CertificateError, bool, String)> {
     chains()
         .get(&key(host, port))
-        .map(|captured| (captured.certificates.clone(), captured.errors, captured.is_ntls))
+        .map(|captured| (captured.certificates.clone(), captured.errors, captured.is_ntls, captured.negotiated_group.clone()))
 }

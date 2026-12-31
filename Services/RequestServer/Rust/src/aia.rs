@@ -316,6 +316,18 @@ fn ssl_version_is_ntls(ssl: *mut SSL) -> bool {
     unsafe { CStr::from_ptr(version) }.to_bytes() == b"NTLSv1.1"
 }
 
+/// The key-exchange group that the connection negotiated ("x25519mlkem768" and friends name a
+/// post-quantum one), if the protocol version reports one.
+fn ssl_negotiated_group(ssl: *mut SSL) -> Option<String> {
+    // SAFETY: The SSL is alive during the verification callback.
+    let group = unsafe { SSL_get0_group_name(ssl) };
+    if group.is_null() {
+        return None;
+    }
+    // SAFETY: The name ends with a NUL.
+    Some(unsafe { CStr::from_ptr(group) }.to_string_lossy().into_owned())
+}
+
 /// Remembers the chain that the site presented, whether it verified or not, for the certificate viewer of the UI
 /// process. Its leaf comes first.
 fn capture_presented_chain(context: &VerificationContext<'_>, collector: &AiaCollector) {
@@ -338,6 +350,10 @@ fn capture_presented_chain(context: &VerificationContext<'_>, collector: &AiaCol
     let is_ntls = context
         .ssl()
         .is_some_and(|ssl| ssl_version_is_ntls(ssl));
+    let negotiated_group = context
+        .ssl()
+        .and_then(ssl_negotiated_group)
+        .unwrap_or_default();
 
     // The reasons for which this certificate was refused, if it was, are shown with it.
     let errors = collector
@@ -346,7 +362,7 @@ fn capture_presented_chain(context: &VerificationContext<'_>, collector: &AiaCol
         .as_ref()
         .map(|rejection| rejection.errors)
         .unwrap_or_default();
-    certificate_store::store_chain(&collector.host, collector.port, chain, errors, is_ntls);
+    certificate_store::store_chain(&collector.host, collector.port, chain, errors, is_ntls, &negotiated_group);
 }
 
 /// Verifies past OpenSSL's first error so that the user can review all failures, including checks that an untrusted

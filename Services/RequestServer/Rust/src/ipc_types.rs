@@ -554,4 +554,6 @@ pub struct Requests_CertificateInfo {
     /// Whether the connection was a TLCP/NTLS (national) one.
     pub is_ntls: bool,
     pub elements: Vec<Requests_CertificateChainElement>,
+    /// The negotiated key-exchange group ("x25519mlkem768" and friends name a post-quantum one).
+    pub negotiated_group: ByteString,
 }
