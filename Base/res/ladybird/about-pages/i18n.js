@@ -14,6 +14,14 @@
     "use strict";
 
     const ZH = {
+    "SKF/Ukey client certificates": "SKF/Ukey 客户端证书",
+    "Libraries that implement GM/T 0016 and provide the client certificate for mutual TLS. The first library whose device answers the health check serves the certificates; the application and the container are the library's own.": "实现 GM/T 0016、为双向认证提供客户端证书的库。设备能通过健康检查的第一个库会被使用；应用名与容器名由库自己决定。",
+    "Path of a SKF library (*.so)": "SKF 库路径 (*.so)",
+    "Save the PIN on this machine": "在本机保存 PIN",
+    "Issuing CA certificate (PEM, optional)": "签发 CA 证书 (PEM，可选)",
+    "Health check": "健康检查",
+    "Saved. New connections pick this up from the next RequestServer on.": "已保存。之后的 RequestServer 会使用新配置。",
+    "Not saved: ": "保存失败：",
     "Welcome to Ladybird": "欢迎使用 Ladybird",
     "You can change any of this later in Settings.": "这些以后都可以在设置里更改。",
     "Add": "添加",
@@ -187,7 +195,7 @@
         // Text nodes carry the surrounding formatting whitespace of the HTML, and may carry the
         // entity-encoded forms verbatim, so look the string up by its trimmed form and keep the
         // whitespace that was around it.
-        const key = text.trim().replace(/\u00a0/g, " ");
+        const key = text.trim().replace(/\u00a0/g, " ").replace(/\s+/g, " ");
         if (key && ZH[key] !== undefined)
             return ZH[key];
         return ZH[text] !== undefined ? ZH[text] : text;

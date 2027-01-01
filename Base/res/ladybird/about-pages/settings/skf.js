@@ -11,6 +11,7 @@
 const libraryList = document.querySelector("#skf-library-list");
 const newLibrary = document.querySelector("#skf-new-library");
 const addButton = document.querySelector("#skf-add-library");
+const T = text => (window.ladybirdT ? window.ladybirdT(text) : text);
 const pinField = document.querySelector("#skf-pin");
 const savePin = document.querySelector("#skf-save-pin");
 const caFileField = document.querySelector("#skf-ca-file");
@@ -38,7 +39,7 @@ function render() {
 
         const check = document.createElement("button");
         check.className = "secondary-button";
-        check.textContent = "Health check";
+        check.textContent = T("Health check");
         check.addEventListener("click", () => {
             health.textContent = "…";
             ladybird.sendMessage("probeSkfLibrary", { library });
@@ -47,7 +48,7 @@ function render() {
 
         const remove = document.createElement("button");
         remove.className = "secondary-button";
-        remove.textContent = "Remove";
+        remove.textContent = T("Remove");
         remove.addEventListener("click", () => {
             libraries = libraries.filter(entry => entry !== library);
             render();
@@ -102,7 +103,7 @@ document.addEventListener("WebUIMessage", event => {
                 health.textContent = data.healthy ? "OK" : data.error;
         }
     } else if (name === "skfConfigSaved") {
-        say(data.error ? `Not saved: ${data.error}` : "Saved. New connections pick this up from the next RequestServer on.");
+        say(data.error ? T("Not saved: ") + data.error : T("Saved. New connections pick this up from the next RequestServer on."));
     }
 });
 
