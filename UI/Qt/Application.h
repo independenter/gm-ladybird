@@ -229,6 +229,7 @@ public:
     QAction* search_tabs_action() const { return m_search_tabs_action; }
 
     QAction* open_settings_action() const { return m_open_settings_action; }
+    QAction* skf_settings_action() const { return m_skf_settings_action; }
     QAction* clear_ntls_cache_action() const { return m_clear_ntls_cache_action; }
     QAction* open_downloads_action() const { return m_open_downloads_action; }
     QAction* open_extensions_action() const { return m_open_extensions_action; }
