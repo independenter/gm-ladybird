@@ -172,20 +172,17 @@ void SettingsUI::register_interfaces()
             for (auto const& library : libraries->values())
                 settings.libraries.append(library.as_string().to_byte_string());
         }
-        auto pin = object.get_string("pin"sv);
-        if (object.get_bool("savePin"sv) == true && pin.has_value() && !pin->is_empty())
-            settings.pin = pin->to_byte_string();
         if (auto ca_file = object.get_string("caFile"sv); ca_file.has_value())
             settings.ca_file = ca_file->to_byte_string();
+        // The page no longer asks for the PIN: it is entered once at the handshake prompt, or set
+        // by hand in this file for a library that cannot prompt.
+        settings.pin = read_skf_settings().pin;
 
         ByteString error;
         if (auto result = write_skf_settings(settings); result.is_error())
             error = ByteString::formatted("{}", result.error());
 
         // Remember the entered PIN for this session even when it is not saved to disk.
-        if (error.is_empty() && settings.pin.is_empty() && pin.has_value() && !pin->is_empty())
-            MUST(Core::Environment::set("LADYBIRD_SKF_PIN"sv, *pin, Core::Environment::Overwrite::Yes));
-
         auto saved = JsonObject {};
         saved.set("error"sv, MUST(String::from_byte_string(error)));
         async_send_message("skfConfigSaved"sv, move(saved));

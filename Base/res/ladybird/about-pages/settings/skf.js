@@ -12,8 +12,6 @@ const libraryList = document.querySelector("#skf-library-list");
 const newLibrary = document.querySelector("#skf-new-library");
 const addButton = document.querySelector("#skf-add-library");
 const T = text => (window.ladybirdT ? window.ladybirdT(text) : text);
-const pinField = document.querySelector("#skf-pin");
-const savePin = document.querySelector("#skf-save-pin");
 const caFileField = document.querySelector("#skf-ca-file");
 const status = document.querySelector("#skf-status");
 
@@ -63,8 +61,6 @@ function render() {
 function save() {
     ladybird.sendMessage("setSkfConfig", {
         libraries,
-        pin: pinField.value,
-        savePin: savePin.checked,
         caFile: caFileField.value,
     });
     say("");
@@ -84,8 +80,6 @@ addButton.addEventListener("click", () => {
     save();
 });
 
-pinField.addEventListener("change", () => save());
-savePin.addEventListener("change", () => save());
 caFileField.addEventListener("change", () => save());
 
 document.addEventListener("WebUIMessage", event => {
@@ -93,9 +87,6 @@ document.addEventListener("WebUIMessage", event => {
     if (name === "skfConfig") {
         libraries = data.libraries ?? [];
         render();
-        // The saved PIN never travels back to the page; an empty field means either none or hidden.
-        pinField.value = data.pin ?? "";
-        savePin.checked = data.pinSaved ?? false;
         caFileField.value = data.caFile ?? "";
     } else if (name === "skfProbeResult") {
         for (const health of libraryList.querySelectorAll("[data-library]")) {
