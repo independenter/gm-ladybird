@@ -46,6 +46,7 @@ set(ABOUT_PAGES
     certificate.html
     crashes.html
     downloads.html
+    i18n.js
     extensions.html
     history.html
     licenses.html

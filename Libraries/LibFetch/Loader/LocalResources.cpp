@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibCore/Environment.h>
 #include <LibCore/Resource.h>
 #include <LibFetch/Loader/GeneratedPagesLoader.h>
 #include <LibFetch/Loader/LocalResources.h>
@@ -29,6 +30,19 @@ ErrorOr<LocalResource, ByteString> load_about_page(URL::URL const& url)
         auto resource = Core::Resource::load_from_uri(ByteString::formatted("resource://ladybird/about-pages/{}.html", url.serialize_path()));
         if (!resource.is_error()) {
             auto data = TRY(copy_bytes(resource.value()->data()));
+            // Bake the UI language into the page so its i18n.js knows it before anything renders
+            // (navigator.language follows the system locale, not the browser's own language).
+            if (auto language = Core::Environment::get("LADYBIRD_UI_LANG"sv); language.has_value() && !language->is_empty()) {
+                auto language_string = ByteString { *language };
+                auto escaped = language_string.replace("\""sv, "\\\""sv)
+                    .replace("<"sv, "&lt;"sv);
+                auto script = ByteString::formatted(
+                    "<script>document.documentElement.dataset.uiLang=\"{}\"</script>",
+                    escaped);
+                auto html = ByteString { data.bytes() };
+                auto patched = html.replace("</head>"sv, ByteString::formatted("{}</head>", script));
+                data = TRY(copy_bytes(patched.bytes()));
+            }
             return LocalResource {
                 .data = move(data),
                 .response_headers = HTTP::HeaderList::create({ { "Content-Type"sv, "text/html; charset=UTF-8"sv } }),

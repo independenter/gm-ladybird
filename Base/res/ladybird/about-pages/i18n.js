@@ -14,11 +14,13 @@
     "use strict";
 
     const ZH = {
+    "Welcome to Ladybird": "欢迎使用 Ladybird",
+    "You can change any of this later in Settings.": "这些以后都可以在设置里更改。",
     "Add": "添加",
     "Add Adblock-compatible rules, one per line.": "每行一条，添加兼容 Adblock 的规则。",
     "Add filter list…": "添加过滤列表…",
-    "Add&nbsp;engine": "添加&nbsp;引擎",
-    "Add&nbsp;site": "添加&nbsp;站点",
+    "Add engine": "添加&nbsp;引擎",
+    "Add site": "添加&nbsp;站点",
     "Advanced": "高级",
     "After 1 hour": "1 小时后",
     "After 2 hours": "2 小时后",
@@ -168,7 +170,9 @@
     "Example": "示例"
 };
 
-    let uiLang = null;
+    // The baked-in value (data-ui-lang) is authoritative; the getUiLanguage bridge is the
+    // fallback for pages that were served without it.
+    let uiLang = document.documentElement.dataset.uiLang || null;
 
     function isChinese() {
         if (uiLang)
@@ -180,11 +184,13 @@
     function translateText(text) {
         if (!text)
             return text;
-        if (ZH[text] !== undefined)
-            return ZH[text];
-        // Text nodes can carry the entity-encoded forms verbatim.
-        const decoded = text.replace(/\u00a0/g, "\u00a0");
-        return ZH[decoded] !== undefined ? ZH[decoded] : text;
+        // Text nodes carry the surrounding formatting whitespace of the HTML, and may carry the
+        // entity-encoded forms verbatim, so look the string up by its trimmed form and keep the
+        // whitespace that was around it.
+        const key = text.trim().replace(/\u00a0/g, " ");
+        if (key && ZH[key] !== undefined)
+            return ZH[key];
+        return ZH[text] !== undefined ? ZH[text] : text;
     }
 
     function translateElement(el) {
@@ -197,7 +203,7 @@
                 translateElement(node);
             }
         }
-        for (const attr of ["placeholder", "title", "aria-label"]) {
+        for (const attr of ["placeholder", "title", "aria-label", "data-title"]) {
             const value = el.getAttribute && el.getAttribute(attr);
             if (value) {
                 const translated = translateText(value);
