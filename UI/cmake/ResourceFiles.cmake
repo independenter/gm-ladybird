@@ -77,6 +77,7 @@ set(ABOUT_SETTINGS_RESOURCES
     permissions.js
     privacy.js
     search.js
+    skf.js
     services.js
     startup.js
     tabs.js

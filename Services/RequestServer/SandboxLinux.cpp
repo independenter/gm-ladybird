@@ -155,6 +155,15 @@ ErrorOr<void> apply_sandbox(StringView, Vector<ByteString> const& certificates, 
     Vector<Sandbox::PathRule> paths;
 
     TRY(add_certificate_store_paths(paths));
+
+    // The SKF (GM/T 0016) configuration that about:settings saved; the environment that the main
+    // function derives from it is what the rules below actually read.
+    {
+        auto config_home = Core::Environment::get("XDG_CONFIG_HOME"sv);
+        auto home = ByteString::formatted("{}/.config", Core::Environment::get("HOME"sv).value_or("/root"sv));
+        auto path = ByteString::formatted("{}/Ladybird/skf.conf", config_home.has_value() ? ByteString { *config_home } : home);
+        TRY(Sandbox::add_path_if_exists(paths, path, Sandbox::PathRule::Access::ReadOnly));
+    }
     // The process that launched RequestServer resolves names with the system resolver for it, so none of the files that
     // the system resolver reads, like /etc/resolv.conf, are needed here.
 

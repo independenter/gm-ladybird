@@ -32,7 +32,7 @@ endif()
 # The unit tests run the whole service, and so link what the executable does.
 add_rust_test_dependencies(requestserver_service AK LibUnicode LibURL)
 
-add_executable(RequestServer main.cpp ThirdPartyAllocator.cpp)
+add_executable(RequestServer main.cpp ThirdPartyAllocator.cpp SkfConfig.cpp)
 if (LINUX)
     target_sources(RequestServer PRIVATE CertificateBundleLinux.cpp SandboxLinux.cpp)
 elseif (APPLE)

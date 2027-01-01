@@ -7,6 +7,12 @@
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
 #include <LibCore/BrowserVersion.h>
+#include <LibCore/Directory.h>
+#include <LibCore/File.h>
+#include <LibCore/Environment.h>
+#include <LibCore/System.h>
+#include <AK/LexicalPath.h>
+#include <dlfcn.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/GeolocationProvider.h>
 #include <LibCore/Promise.h>
@@ -52,10 +58,149 @@ SettingsUI::~SettingsUI()
         FFI::webview_settings_page_destroy(m_page);
 }
 
+static ByteString skf_config_path()
+{
+    auto config_home = Core::Environment::get("XDG_CONFIG_HOME"sv);
+    auto home = ByteString::formatted("{}/.config", Core::Environment::get("HOME"sv).value_or("/root"sv));
+    return ByteString::formatted("{}/Ladybird/skf.conf", config_home.has_value() ? ByteString { *config_home } : home);
+}
+
+// The SKF (GM/T 0016) configuration that the settings page edits; see RequestServer's SkfConfig
+// for the reader that turns it into the LADYBIRD_SKF_* environment.
+struct SkfSettings {
+    Vector<ByteString> libraries;
+    ByteString pin;
+    ByteString ca_file;
+    ByteString store;
+};
+
+static SkfSettings read_skf_settings()
+{
+    SkfSettings settings;
+    auto file = Core::File::open(skf_config_path(), Core::File::OpenMode::Read);
+    if (file.is_error())
+        return settings;
+    auto contents = file.value()->read_until_eof();
+    if (contents.is_error())
+        return settings;
+    for (auto line_view : StringView { contents.value().bytes() }.split_view('\n')) {
+        auto line = line_view.trim_whitespace();
+        if (line.is_empty() || line.starts_with('#'))
+            continue;
+        auto equals = line.find('=');
+        if (!equals.has_value())
+            continue;
+        auto key = line.substring_view(0, *equals).trim_whitespace();
+        auto value = line.substring_view(*equals + 1).trim_whitespace();
+        if (key == "library"sv)
+            settings.libraries.append(value);
+        else if (key == "pin"sv)
+            settings.pin = value;
+        else if (key == "ca_file"sv)
+            settings.ca_file = value;
+        else if (key == "store"sv)
+            settings.store = value;
+    }
+    return settings;
+}
+
+static ErrorOr<void> write_skf_settings(SkfSettings const& settings)
+{
+    StringBuilder builder;
+    builder.append("# SKF (GM/T 0016) client-certificate configuration; edited by about:settings.\n"sv);
+    for (auto const& library : settings.libraries)
+        builder.append(ByteString::formatted("library={}\n", library));
+    if (!settings.pin.is_empty())
+        builder.append(ByteString::formatted("pin={}\n", settings.pin));
+    if (!settings.ca_file.is_empty())
+        builder.append(ByteString::formatted("ca_file={}\n", settings.ca_file));
+    if (!settings.store.is_empty())
+        builder.append(ByteString::formatted("store={}\n", settings.store));
+
+    auto path = skf_config_path();
+    TRY(Core::System::mkdir(ByteString::formatted("{}/Ladybird", LexicalPath { path }.parent().string()), 0755));
+    auto file = TRY(Core::File::open(path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
+    TRY(file->write_until_depleted(builder.string_view().bytes()));
+    return {};
+}
+
+// The GM/T 0016 health check runs in this (settings) process: load the bridge and let it connect
+// to the library's device. Empty result means healthy.
+static ByteString probe_skf_library(ByteString const& library)
+{
+    using ProbeFn = int (*)(char const*, char*, size_t);
+
+    auto bridge_env = Core::Environment::get("LADYBIRD_SKF_BRIDGE"sv);
+    ByteString bridge = bridge_env.has_value() ? ByteString { *bridge_env } : ByteString { "libskfbridge.so"sv };
+    // SAFETY: The bridge path comes from the deployment environment. RTLD_NOW | RTLD_LOCAL.
+    auto* handle = dlopen(bridge.characters(), 2);
+    if (!handle)
+        return ByteString::formatted("桥接库不可用: {}", dlerror());
+    // SAFETY: The symbol is the bridge's own export.
+    auto* probe = reinterpret_cast<ProbeFn>(dlsym(handle, "skfbridge_probe"));
+    if (!probe)
+        return ByteString { "桥接库没有 skfbridge_probe"sv };
+
+    char err[512] = { 0 };
+    if (probe(library.characters(), err, sizeof(err)) != 0)
+        return err;
+    return {};
+}
+
 void SettingsUI::register_interfaces()
 {
     m_page = FFI::webview_settings_page_create(host() == "welcome"sv);
     m_site_permissions_observer = make<SettingsUISitePermissionsObserver>(*this);
+
+    register_interface("getSkfConfig"sv, [this](JsonValue const&) {
+        auto settings = read_skf_settings();
+        auto libraries = JsonArray {};
+        for (auto const& library : settings.libraries)
+            libraries.must_append(JsonValue { MUST(String::from_byte_string(library)) });
+        // The saved PIN stays in the file; the page only learns that there is one.
+        auto config = JsonObject {};
+        config.set("libraries"sv, move(libraries));
+        config.set("pinSaved"sv, !settings.pin.is_empty());
+        config.set("caFile"sv, MUST(String::from_byte_string(settings.ca_file)));
+        async_send_message("skfConfig"sv, move(config));
+    });
+
+    register_interface("setSkfConfig"sv, [this](JsonValue const& data) {
+        auto const& object = data.as_object();
+        SkfSettings settings;
+        if (auto libraries = object.get_array("libraries"sv); libraries.has_value()) {
+            for (auto const& library : libraries->values())
+                settings.libraries.append(library.as_string().to_byte_string());
+        }
+        auto pin = object.get_string("pin"sv);
+        if (object.get_bool("savePin"sv) == true && pin.has_value() && !pin->is_empty())
+            settings.pin = pin->to_byte_string();
+        if (auto ca_file = object.get_string("caFile"sv); ca_file.has_value())
+            settings.ca_file = ca_file->to_byte_string();
+
+        ByteString error;
+        if (auto result = write_skf_settings(settings); result.is_error())
+            error = ByteString::formatted("{}", result.error());
+
+        // Remember the entered PIN for this session even when it is not saved to disk.
+        if (error.is_empty() && settings.pin.is_empty() && pin.has_value() && !pin->is_empty())
+            MUST(Core::Environment::set("LADYBIRD_SKF_PIN"sv, *pin, Core::Environment::Overwrite::Yes));
+
+        auto saved = JsonObject {};
+        saved.set("error"sv, MUST(String::from_byte_string(error)));
+        async_send_message("skfConfigSaved"sv, move(saved));
+    });
+
+    register_interface("probeSkfLibrary"sv, [this](JsonValue const& data) {
+        auto library_value = data.as_object().get_string("library"sv);
+        auto library = library_value.has_value() ? ByteString { *library_value } : ByteString { "libskfbridge.so"sv };
+        auto error = probe_skf_library(library);
+        auto result = JsonObject {};
+        result.set("library"sv, MUST(String::from_byte_string(library)));
+        result.set("healthy"sv, error.is_empty());
+        result.set("error"sv, MUST(String::from_byte_string(error)));
+        async_send_message("skfProbeResult"sv, move(result));
+    });
 }
 
 void SettingsUI::received_message(String name, JsonValue data)

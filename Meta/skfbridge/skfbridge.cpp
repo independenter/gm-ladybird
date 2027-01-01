@@ -639,6 +639,46 @@ int skfbridge_pin_needed()
     return (g_configured && !g_pin_verified) ? 1 : 0;
 }
 
+// 探活（GM/T 0016 健康检查）：加载库 -> 枚举设备 -> 连接 -> 取设备状态 -> 断开。
+// 返回 0 = 可用；-1 = 不可用，err 里是原因。不动已配置的全局状态。
+int skfbridge_probe(char const* lib_path, char* err, size_t errlen)
+{
+    std::string problem;
+    auto fail = [&](std::string const& what) {
+        problem = what;
+        return -1;
+    };
+    uk::SkfApi api;
+    std::string load_err;
+    if (!uk::loadSkfApi(api, lib_path ? lib_path : "", "skf", load_err))
+        return fail("加载失败: " + load_err);
+
+    char name_buffer[4096];
+    ULONG name_len = sizeof(name_buffer);
+    if (!api.EnumDev || api.EnumDev(TRUE, name_buffer, &name_len) != SAR_OK || name_len == 0)
+        return fail("SKF_EnumDev 失败: 没有可用设备");
+    name_len = static_cast<ULONG>(strnlen(name_buffer, sizeof(name_buffer)));
+
+    DEVHANDLE device = nullptr;
+    if (!api.ConnectDev || api.ConnectDev(name_buffer, &device) != SAR_OK || !device)
+        return fail("SKF_ConnectDev 失败: 无法连接设备");
+
+    int result = 0;
+    if (api.GetDevState) {
+        ULONG state = 0;
+        if (api.GetDevState(name_buffer, &state) != SAR_OK)
+            result = fail("SKF_GetDevState 失败");
+    }
+    if (result == 0 && api.DisConnectDev)
+        api.DisConnectDev(device);
+    (void)problem;
+    if (err && errlen) {
+        std::strncpy(err, problem.c_str(), errlen - 1);
+        err[errlen - 1] = '\0';
+    }
+    return result;
+}
+
 }  // extern "C"
 
 #ifdef SKF_STANDALONE

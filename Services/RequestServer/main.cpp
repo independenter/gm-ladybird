@@ -20,6 +20,8 @@
 #include <LibCore/System.h>
 #include <LibMain/Main.h>
 #include <RequestServer/CertificateBundle.h>
+#include <RequestServer/SkfConfig.h>
+#include <dlfcn.h>
 #include <RequestServer/Sandbox.h>
 #include <RequestServer/ThirdPartyAllocator.h>
 
@@ -191,6 +193,27 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
             certificates.append(bundle.release_value());
     }
 #endif
+
+    // The SKF (GM/T 0016) client-certificate configuration that the settings page saved. The
+    // environment wins (a launch script can still override), and of the configured libraries the
+    // first one whose device answers a health check (GM/T 0016 connect + device state) is used.
+    if (!Core::Environment::get("LADYBIRD_SKF_LIBRARY"sv).has_value()) {
+        auto config = RequestServer::read_skf_config();
+        for (auto const& library : config.libraries) {
+            auto status = RequestServer::probe_skf_library(library);
+            if (status.is_empty()) {
+                MUST(Core::Environment::set("LADYBIRD_SKF_LIBRARY"sv, library, Core::Environment::Overwrite::Yes));
+                if (!config.pin.is_empty())
+                    MUST(Core::Environment::set("LADYBIRD_SKF_PIN"sv, config.pin, Core::Environment::Overwrite::Yes));
+                if (!config.ca_file.is_empty())
+                    MUST(Core::Environment::set("LADYBIRD_SKF_CA_FILE"sv, config.ca_file, Core::Environment::Overwrite::Yes));
+                if (!config.store.is_empty())
+                    MUST(Core::Environment::set("LADYBIRD_SKF_STORE"sv, config.store, Core::Environment::Overwrite::Yes));
+                break;
+            }
+            dbgln("skf: {} 不可用: {}", library, status);
+        }
+    }
 
     SandboxContext sandbox_context { mach_server_name, certificates, disable_sandbox };
 

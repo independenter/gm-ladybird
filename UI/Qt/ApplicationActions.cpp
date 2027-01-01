@@ -13,7 +13,6 @@
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/RequestServerManager.h>
 
-#include "SkfSettingsDialog.h"
 #include <LibWebView/UserAgent.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/Bookmarks.h>
@@ -126,7 +125,6 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         edit_menu->addSeparator();
     }
     edit_menu->addAction(m_open_settings_action);
-    edit_menu->addAction(m_skf_settings_action);
     if (for_browser_window == ForBrowserWindow::Yes) {
         edit_menu->addAction(m_clear_ntls_cache_action);
     }
@@ -457,11 +455,6 @@ void Application::create_application_actions(PageOptions const& options)
     m_open_file_action = make_action_q(LadybirdLang::tr("打开文件…", "&Open File…"), [this]() { open_file(); });
 
     m_open_settings_action = make_action_q(LadybirdLang::tr("设置", "Settings"), [this]() { activate_or_open_tab_with_url(URL::about_settings()); });
-
-    m_skf_settings_action = make_action_q(LadybirdLang::tr("SKF/Ukey 设置…", "SKF/Ukey Settings…"), [this]() {
-        SkfSettingsDialog dialog(active_window_if_any());
-        dialog.exec();
-    });
 
     m_clear_ntls_cache_action = make_action(LadybirdLang::is_chinese()
         ? StringView { "清除国密协议缓存"sv }
