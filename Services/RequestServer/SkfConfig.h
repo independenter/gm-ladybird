@@ -22,6 +22,13 @@ struct SkfConfig {
     // Optional: only a library that stores its own data locally (the soft Ukey) needs it; a
     // remote Ukey service does not.
     ByteString store;
+    // Optional: where a remote-Ukey SKF library reaches its service (it reads these from the
+    // UKEY_SKF_HOST / UKEY_SKF_PORT environment variables).
+    ByteString host;
+    ByteString port;
+    // Optional: persisted UKSEC-1 client identity for the remote library (certificate, and the
+    // matching private key; the library derives the key path from the certificate path).
+    ByteString client_cert;
 };
 
 SkfConfig read_skf_config();

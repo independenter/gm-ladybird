@@ -260,6 +260,44 @@ TLS 已从 vcpkg 的 OpenSSL 3.6.5 整体切换为 **Tongsuo 8.5.0**（基于 Op
 用户输入后 `skfbridge_set_pin` 验证并重试请求。PIN 错误不落盘、不重试
 第二次弹窗（本次请求直接失败）。
 
+### 远程 Ukey 的 SKF 库（Ukey SDK 的 GM/T 0016 客户端库，2027-01-01）
+
+`alg-tool/Ukey` 的 SDK 现在自带一个 GM/T 0016 客户端动态库
+`build/sdk/gmt0016/libukeyskfremote.so`（源码 `sdk/gmt0016/skf_remote.cpp`）：
+接口面是 SKF_*（与厂商库同构，skfbridge 直接加载），设备面是远端 ukeyserv
+的 UKSEC-1 加密通道 —— 私钥永远在服务端令牌里。自带自检
+`ukeyskfremote_selftest`（EnumDev→…→ECCSignData 全链）。
+
+skf.conf 相应多了三个键（about:settings 页面只管 library/ca_file/pin/store，
+这三个是部署级的，手写配置文件）：
+
+    host = 127.0.0.1        # 远端 Ukey 服务地址（UKEY_SKF_HOST）
+    port = 18080            # 远端 Ukey 服务端口（UKEY_SKF_PORT）
+    client_cert = /path/uksec-client.der   # UKSEC-1 客户端身份证书（UKEY_SKF_CLIENT_CERT）
+
+RequestServer 在健康检查**之前**就把 host/port/client_cert 写进环境变量
+（探活本身要连设备，配错了会打到库内默认的 127.0.0.1:18080）；证书绑公钥，
+客户端库把配对的软件私钥持久化在 `<client_cert>.key`，两者都会给 Landlock
+放行。不配 client_cert 时每次连接自动向服务端注册领一张新证（可用但吵）。
+
+#### 本轮踩的坑（都已解决）
+
+1. **`ukey.sign` 不是 `SKF_ECCSignData` 的口径**：`ukey.sign` 是整消息签名
+   （服务端自己再算 Z_A），而 GM/T 0016 的 `ECCSignData` 传入的已是摘要。
+   客户端库走新增的 `ukey.sign_digest`（服务端不加 Z 直接签），否则 TLCP
+   双向认证的 CertificateVerify 必然验签失败。
+2. **skfbridge 取证书长度**：两段式调用的第一段（`pbCert=nullptr`）约定返回
+   `SAR_OK` + 所需长度，不是 `SAR_BUFFER_TOO_SMALL`。
+3. **gmssl `tlcp_server` 按 SNI 选证书链**：ukeyserv 重签 HTTPS 证书时会
+   按 SAN 分文件（`tls_localhost_chain.pem` / `tls_127_0_0_1_chain.pem`），
+   用 `localhost` 访问就必须给服务端配 localhost 那条链，否则
+   `tlcp_cert_chains_select` 失败 → `handshake_failure`。
+4. **headless 下 PIN 弹窗没人接**：E2E 要在 skf.conf 里写 `pin`（远程软
+   Ukey 默认 12345678），否则 `sign_transcript` 直接失败 → 客户端不发
+   CertificateVerify → 服务器报 `unexpected_message`。
+5. **RequestServer 的环境是干净的**：外部 export 的 `UKEY_SKF_PORT` 传不进
+   助手进程，远程库配置必须走 skf.conf（这也正是加这三个键的原因）。
+
 ## 构建结果（2026-12-27）
 
 ### 踩坑：`run` 后面直接跟网址会报错

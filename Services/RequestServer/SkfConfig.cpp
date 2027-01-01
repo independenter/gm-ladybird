@@ -48,6 +48,12 @@ SkfConfig read_skf_config()
             config.ca_file = value;
         else if (key == "store"sv)
             config.store = value;
+        else if (key == "host"sv)
+            config.host = value;
+        else if (key == "port"sv)
+            config.port = value;
+        else if (key == "client_cert"sv)
+            config.client_cert = value;
     }
     return config;
 }

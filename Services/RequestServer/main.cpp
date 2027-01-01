@@ -199,6 +199,14 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     // first one whose device answers a health check (GM/T 0016 connect + device state) is used.
     if (!Core::Environment::get("LADYBIRD_SKF_LIBRARY"sv).has_value()) {
         auto config = RequestServer::read_skf_config();
+        // Set these before probing: the health check already opens the device, and a remote-Ukey
+        // library must knock on the configured service, not on its built-in default.
+        if (!config.host.is_empty())
+            MUST(Core::Environment::set("UKEY_SKF_HOST"sv, config.host, Core::Environment::Overwrite::Yes));
+        if (!config.port.is_empty())
+            MUST(Core::Environment::set("UKEY_SKF_PORT"sv, config.port, Core::Environment::Overwrite::Yes));
+        if (!config.client_cert.is_empty())
+            MUST(Core::Environment::set("UKEY_SKF_CLIENT_CERT"sv, config.client_cert, Core::Environment::Overwrite::Yes));
         for (auto const& library : config.libraries) {
             auto status = RequestServer::probe_skf_library(library);
             if (status.is_empty()) {

@@ -198,6 +198,15 @@ ErrorOr<void> apply_sandbox(StringView, Vector<ByteString> const& certificates, 
     if (auto skf_ca_file = Core::Environment::get("LADYBIRD_SKF_CA_FILE"sv);
         skf_ca_file.has_value() && !skf_ca_file->is_empty())
         TRY(Sandbox::add_path_if_exists(paths, *skf_ca_file, Sandbox::PathRule::Access::ReadOnly));
+    // A remote-Ukey SKF library persists its UKSEC-1 client identity next to the service
+    // configuration (certificate + private key half). Both are the deployment's own files.
+    for (auto env_name : Array { "UKEY_SKF_CLIENT_CERT"sv, "UKEY_SKF_CLIENT_KEY"sv }) {
+        if (auto path = Core::Environment::get(env_name); path.has_value() && !path->is_empty()) {
+            TRY(Sandbox::add_path_if_exists(paths, *path, Sandbox::PathRule::Access::ReadWrite));
+            TRY(Sandbox::add_path_if_exists(paths, ByteString::formatted("{}.key", *path),
+                Sandbox::PathRule::Access::ReadWrite));
+        }
+    }
 
     TRY(Sandbox::restrict_filesystem(paths.span()));
 
