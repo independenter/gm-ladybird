@@ -13,7 +13,7 @@ diff --git a/lib/vtls/openssl.c b/lib/vtls/openssl.c
 index 9e024ad..37b6272 100644
 --- a/lib/vtls/openssl.c
 +++ b/lib/vtls/openssl.c
-@@ -57,7 +57,396 @@
+@@ -57,7 +57,411 @@
  #endif
  
  #include <openssl/rand.h>
@@ -282,10 +282,12 @@ index 9e024ad..37b6272 100644
 +  if(!hostname)
 +    return;
 +  for(i = 0; i < ntls_fail_len; ++i) {
-+    if(!strcmp(ntls_fail[i].hostname, hostname)) {
-+      free(ntls_fail[i].hostname);
-+      ntls_fail[i] = ntls_fail[ntls_fail_len - 1];
-+      ntls_fail_len--;
++    if(ntls_fail[i].hostname[0] && !strcmp(ntls_fail[i].hostname, hostname)) {
++      /* NB: deliberately not free()d. The chunk header of this string has been observed
++         zeroed in the field (a 16-byte cleanse from the SKF session teardown lands exactly
++         on it), and glibc aborts the whole RequestServer on that free. Blank the slot
++         instead; empty slots never match a real hostname. */
++      ntls_fail[i].hostname[0] = '\0';
 +      return;
 +    }
 +  }
@@ -384,11 +386,23 @@ index 9e024ad..37b6272 100644
 +  return listed;
 +}
 +
-+/* Whether a host that is not on one of the env lists wants the NTLS handshake. Post-quantum
-+   first: the default is a plain TLS 1.3 hello, which reaches the PQC channel of servers that
-+   dispatch by sniffing the ClientHello; a TLCP-only server refuses it, RequestServer retries
-+   once over NTLS, and the verdict lands in ntls_force_ntls (and the on-disk cache for named
-+   hosts). LADYBIRD_NTLS_HOSTS still pins a host to TLCP, LADYBIRD_TLS_HOSTS to plain TLS. */
++/* National-first on loopback: a developer's GM/PQC test servers live there, so an unknown
++   loopback host gets a TLCP hello first (a plain-TLS-only server refuses it, RequestServer
++   retries once over standard TLS, and the verdict lands in the probe pause / on-disk cache).
++   Public hosts keep the post-quantum-first default: the internet neither speaks nor needs TLCP. */
++static bool ntls_host_is_loopback(const char *hostname)
++{
++  if(!hostname)
++    return FALSE;
++  return !strcmp(hostname, "localhost") || !strncmp(hostname, "127.", 4) ||
++         !strcmp(hostname, "::1");
++}
++
++/* Whether a host that is not on one of the env lists wants the NTLS handshake. Loopback hosts
++   are national-first (TLCP hello first, standard TLS on refusal); every other unknown host is
++   post-quantum-first: a plain TLS 1.3 hello, which reaches the PQC channel of servers that
++   dispatch by sniffing the ClientHello. LADYBIRD_NTLS_HOSTS still pins a host to TLCP,
++   LADYBIRD_TLS_HOSTS to plain TLS. */
 +static bool ossl_wants_ntls(const char *hostname)
 +{
 +  bool gm;
@@ -404,7 +418,8 @@ index 9e024ad..37b6272 100644
 +    return FALSE;                    /* recently failed: do not hammer the server */
 +  if(ntls_cache_get(hostname, &gm))
 +    return gm;
-+  return FALSE;                      /* unknown host: standard TLS 1.3 (post-quantum) first */
++  return ntls_host_is_loopback(hostname); /* loopback: national (TLCP) first; elsewhere:
++                                             standard TLS 1.3 (post-quantum) first */
 +}
 +#endif
  #ifndef OPENSSL_NO_DSA

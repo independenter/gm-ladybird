@@ -1538,12 +1538,15 @@ void LocationEdit::update_location_icon()
         m_leading_icon_button->setToolTip(m_certificate_is_trusted ? "View site certificate" : "The certificate of this site is not trusted");
 
         // A small label beside the lock says which stack the site was reached over: the national
-        // TLCP, a post-quantum certificate chain, or a traditional international TLS one.
+        // TLCP or a traditional international TLS one, plus a PQC marker when the key exchange
+        // (or the certificate chain) is post-quantum.
         auto label_width = 0;
         if (m_certificate_stack_label.has_value()) {
-            auto label = *m_certificate_stack_label == "gm"    ? LadybirdLang::tr("国密", "GM (TLCP)")
-                : *m_certificate_stack_label == "pq" ? LadybirdLang::tr("后量子", "Post-quantum")
-                                                     : LadybirdLang::tr("国际", "Standard");
+            auto const& kind = *m_certificate_stack_label;
+            auto label = kind.startsWith("gm") ? LadybirdLang::tr("国密", "GM (TLCP)")
+                                               : LadybirdLang::tr("国际", "Standard");
+            if (kind.contains("pq"))
+                label += LadybirdLang::tr(" · PQC", " · PQC");
             m_leading_icon_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             m_leading_icon_button->setText(label);
             auto font = m_leading_icon_button->font();

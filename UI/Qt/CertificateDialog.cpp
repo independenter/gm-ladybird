@@ -103,9 +103,17 @@ void CertificateDialog::show_certificate(size_t index)
     details += field_row("Valid until", qstring_from_ak_string(element.not_after));
     details += field_row("Serial number", qstring_from_ak_string(element.serial_number));
     details += field_row("Signature algorithm", qstring_from_ak_string(element.signature_algorithm));
+    // Protocol row: the certificate stack first, plus a PQC note when the key exchange or the
+    // chain itself is post-quantum (negotiated_group carries e.g. X25519MLKEM768).
+    ByteString pq_group = m_certificate.negotiated_group;
+    bool pq = pq_group.contains("mlkem"sv, CaseSensitivity::CaseInsensitive)
+        || (!m_certificate.elements.is_empty()
+            && m_certificate.elements.first().signature_algorithm.contains("mldsa"sv, CaseSensitivity::CaseInsensitive));
     details += field_row("Protocol", m_certificate.is_ntls
-        ? LadybirdLang::tr("国密 TLCP", "GM (TLCP)")
-        : LadybirdLang::tr("国际 TLS", "Standard TLS"));
+            ? (pq ? LadybirdLang::tr("国密 TLCP · PQC", "GM (TLCP) · PQC")
+                  : LadybirdLang::tr("国密 TLCP", "GM (TLCP)"))
+            : (pq ? LadybirdLang::tr("国际 TLS · PQC", "Standard TLS · PQC")
+                  : LadybirdLang::tr("国际 TLS", "Standard TLS")));
     details += field_row("SHA-256 fingerprint", qstring_from_ak_string(element.fingerprint_sha256));
     details += "</table>";
 

@@ -656,8 +656,8 @@ void HubConnection::prompt_skf_pin(URL::URL url, IPC::Reply<Optional<ByteString>
         Application::the().active_window_if_any(),
         LadybirdLang::tr("Ukey PIN", "Ukey PIN"),
         LadybirdLang::tr(
-            "站点 {} 需要国密客户端证书签名，请输入 Ukey 的 PIN 码。",
-            "The site {} needs a GM client-certificate signature. Enter the Ukey PIN.")
+            "站点 %1 需要国密客户端证书签名，请输入 Ukey 的 PIN 码。",
+            "The site %1 needs a GM client-certificate signature. Enter the Ukey PIN.")
             .arg(qstring_from_ak_string(host)),
         QLineEdit::EchoMode::Password, {}, &accepted);
     if (!accepted)

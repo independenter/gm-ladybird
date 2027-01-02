@@ -1305,17 +1305,14 @@ void Tab::refresh_certificate_status()
         if (!certificate.has_value())
             return;
         m_location_edit->set_certificate_is_trusted(certificate->errors == Requests::CertificateError::None);
-        // The stack label follows what the connection really negotiated: the national TLCP, a
-        // post-quantum certificate chain, or a traditional international TLS one.
-        ByteString stack_kind;
-        if (certificate->is_ntls)
-            stack_kind = "gm";
-        else if ((!certificate->elements.is_empty()
-                     && certificate->elements.first().signature_algorithm.contains("mldsa"sv, CaseSensitivity::CaseInsensitive))
+        // The stack label names the certificate stack first (national TLCP vs a traditional
+        // international TLS one); a post-quantum key exchange or ML-DSA certificate adds the
+        // "+pq" marker on top, so a future SM2 + ML-KEM hybrid suite reads as 国密 · PQC.
+        ByteString stack_kind = certificate->is_ntls ? "gm" : "intl";
+        if ((!certificate->elements.is_empty()
+                && certificate->elements.first().signature_algorithm.contains("mldsa"sv, CaseSensitivity::CaseInsensitive))
             || certificate->negotiated_group.contains("mlkem"sv, CaseSensitivity::CaseInsensitive))
-            stack_kind = "pq";
-        else
-            stack_kind = "intl";
+            stack_kind = ByteString::formatted("{}+pq", stack_kind);
         m_location_edit->set_certificate_stack_label(qstring_from_ak_string(stack_kind));
     });
 }
