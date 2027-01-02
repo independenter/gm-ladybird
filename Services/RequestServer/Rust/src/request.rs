@@ -2170,13 +2170,14 @@ impl Request {
             self.skf_pin_prompted = false;
         }
 
-        // Post-quantum first: a server that refused the plain TLS 1.3 hello (a TLCP-only
-        // endpoint answers with a protocol-version alert and closes) is retried once over
-        // NTLS. The curl patch remembers the verdict; IP literals live in its in-memory set.
-        if self.should_retry_after_refused_tls(result_code) {
-            self.tls_fallback_retried = true;
+        // NB: the NTLS-probe branch must come first. Both a refused plain-TLS hello and a
+        // refused TLCP hello arrive as CURLE_SSL_CONNECT_ERROR; only the probe branch carries
+        // the evidence (the cache entry the curl patch wrote at the refusal) to tell them apart,
+        // and with national-first on loopback the TLCP refusal is the common case.
+        if self.should_retry_after_failed_ntls_probe(result_code) {
+            self.ntls_probe_retried = true;
             if let Some(host) = self.url.serialized_host() {
-                ntls_mark_host_refused_tls(host.as_bytes());
+                ntls_remember_host_as_tls(host.as_bytes());
             }
             self.resolved_addresses = None;
             if let Some(aia_collector) = &self.aia_collector {
@@ -2188,13 +2189,13 @@ impl Request {
             return;
         }
 
-        // A failed TLCP probe ends with the server sending a fatal alert and closing the TCP
-        // connection, so the standard-TLS attempt cannot reuse it: remember the host and redo the
-        // request, which opens a fresh connection that skips the probe.
-        if self.should_retry_after_failed_ntls_probe(result_code) {
-            self.ntls_probe_retried = true;
+        // Post-quantum first elsewhere: a server that refused the plain TLS 1.3 hello (a TLCP-only
+        // endpoint answers with a protocol-version alert and closes) is retried once over NTLS.
+        // The curl patch remembers the verdict; IP literals live in its in-memory set.
+        if self.should_retry_after_refused_tls(result_code) {
+            self.tls_fallback_retried = true;
             if let Some(host) = self.url.serialized_host() {
-                ntls_remember_host_as_tls(host.as_bytes());
+                ntls_mark_host_refused_tls(host.as_bytes());
             }
             self.resolved_addresses = None;
             if let Some(aia_collector) = &self.aia_collector {
